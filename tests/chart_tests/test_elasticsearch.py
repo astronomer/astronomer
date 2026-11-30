@@ -388,11 +388,7 @@ class TestElasticSearch:
         )
 
         peers = docs[0]["spec"]["ingress"][0]["from"]
-        job_peers = [
-            peer
-            for peer in peers
-            if "db-migration-job" in str(peer["podSelector"].get("matchExpressions", ""))
-        ]
+        job_peers = [peer for peer in peers if "db-migration-job" in str(peer["podSelector"].get("matchExpressions", ""))]
         assert len(job_peers) == 1
         selector = job_peers[0]["podSelector"]
         # Matched on the labels the pods really carry, so no `tier` requirement.
