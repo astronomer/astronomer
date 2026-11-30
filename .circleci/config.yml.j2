@@ -23,6 +23,8 @@ executors:
 
 orbs:
   slack: circleci/slack@4.10.1
+  # Shared Octo STS commands: https://github.com/astronomer/.github#circleci
+  octo-sts: https://raw.githubusercontent.com/astronomer/.github/refs/heads/main/circleci/orbs/octo-sts.yml
 
 parameters:
   qa-release:
@@ -515,7 +517,6 @@ workflows:
       - release-to-public:
           context:
             - gcp-astronomer-prod
-            - github-repo
           requires:
             - validate-release-images
             - uv-audit
@@ -676,9 +677,15 @@ commands:
         type: string
         default: "$NEXT_TAG"
     steps:
+      - octo-sts/fetch-token:
+          identity: circleci-astronomer-gh-release
       - run:
           name: Create a release on GitHub
           command: |
             set -xe
             pip install astronomer_e2e_test
-            astronomer-ci publish-github-release --github-repository "$CIRCLE_PROJECT_REPONAME" --github-organization "$CIRCLE_PROJECT_USERNAME" --commitish "$CIRCLE_SHA1"
+            # astronomer-ci reads its token from GITHUB_TOKEN. The token is minted for this
+            # job and CircleCI does not mask it, so keep it out of the xtrace.
+            set +x
+            GITHUB_TOKEN="$GH_TOKEN" astronomer-ci publish-github-release --github-repository "$CIRCLE_PROJECT_REPONAME" --github-organization "$CIRCLE_PROJECT_USERNAME" --commitish "$CIRCLE_SHA1"
+      - octo-sts/revoke-token
