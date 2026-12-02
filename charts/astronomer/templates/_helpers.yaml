@@ -167,6 +167,55 @@ gcp_cloud_logging:
   {{ $config | toJson | print }}
 {{- end }}
 
+{{- define "authProxy.selectorLabels" -}}
+tier: astronomer
+component: {{ include "authProxy.name" . }}
+release: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "authProxy.labels" -}}
+{{ include "authProxy.selectorLabels" . }}
+chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+heritage: {{ .Release.Service }}
+plane: {{ .Values.global.plane.mode }}
+{{- end -}}
+
+{{- define "houston.helmDomainConfig" -}}
+baseDomain: {{ .Values.global.baseDomain }}
+{{- if .Values.global.controlPlaneHA.enabled }}
+controlPlaneHA:
+  enabled: {{ .Values.global.controlPlaneHA.enabled }}
+globalBaseDomain: {{ .Values.global.controlPlaneHA.globalBaseDomain }}
+{{- with .Values.global.controlPlaneHA.cookieDomain }}
+cookieDomain: {{ . }}
+{{- end }}
+{{- with .Values.global.controlPlaneHA.cookieName }}
+cookieName: {{ . }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "astronomer.ingressControllerPeers" -}}
+{{- if .Values.global.authSidecar.enabled -}}
+- namespaceSelector:
+    matchLabels:
+      network.openshift.io/policy-group: ingress
+{{- if .Values.global.authSidecar.ingressAllowedNamespaces }}
+- namespaceSelector:
+    matchExpressions:
+    - key: kubernetes.io/metadata.name
+      operator: In
+      values: {{ .Values.global.authSidecar.ingressAllowedNamespaces | toJson }}
+{{- end }}
+{{- else -}}
+- podSelector:
+    matchLabels:
+      tier: nginx
+      component: cp-ingress-controller
+      release: {{ .Release.Name }}
+{{- end }}
+{{- end -}}
+
 {{ define "houston.backendSecret" -}}
 {{ default (printf "%s-houston-backend" .Release.Name) .Values.houston.backendSecretName }}
 {{- end }}

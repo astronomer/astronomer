@@ -1,0 +1,298 @@
+import pytest
+import yaml
+
+from tests import supported_k8s_versions
+from tests.utils import get_all_features, get_containers_by_name, get_env_vars_dict
+from tests.utils.chart import render_chart
+
+AUTH_PROXY_DIR = "charts/astronomer/templates/houston/auth-proxy"
+DEPLOYMENT = f"{AUTH_PROXY_DIR}/auth-proxy-deployment.yaml"
+SERVICE = f"{AUTH_PROXY_DIR}/auth-proxy-service.yaml"
+CONFIGMAP = f"{AUTH_PROXY_DIR}/auth-proxy-configmap.yaml"
+HPA = f"{AUTH_PROXY_DIR}/auth-proxy-hpa.yaml"
+PDB = f"{AUTH_PROXY_DIR}/auth-proxy-pod-disruption-budget.yaml"
+NETWORKPOLICY = f"{AUTH_PROXY_DIR}/auth-proxy-networkpolicy.yaml"
+HOUSTON_CONFIGMAP = "charts/astronomer/templates/houston/houston-configmap.yaml"
+HOUSTON_DEPLOYMENT = "charts/astronomer/templates/houston/api/houston-deployment.yaml"
+HOUSTON_SERVICE = "charts/astronomer/templates/houston/api/houston-service.yaml"
+HOUSTON_PDB = "charts/astronomer/templates/houston/api/houston-pod-disruption-budget.yaml"
+HOUSTON_NETWORKPOLICY = "charts/astronomer/templates/houston/api/houston-networkpolicy.yaml"
+
+NAME = "release-name-houston-auth-proxy"
+ENABLED = {"global": {"authProxy": {"enabled": True}}}
+
+AUTH_PROXY_PEER = {
+    "podSelector": {"matchLabels": {"tier": "astronomer", "component": "houston-auth-proxy", "release": "release-name"}}
+}
+
+# Every setting off its default: while the proxy is off, none may change the render.
+EVERY_AUTH_PROXY_SETTING = {
+    "replicas": 7,
+    "prismaConnectionLimit": 9,
+    "secretsFromFiles": {"enabled": True},
+    "sessions": {"cacheTTL": "0s"},
+    "config": {"foo": "bar"},
+    "autoscaling": {"enabled": True},
+    "podDisruptionBudget": {"maxUnavailable": 2},
+}
+
+# Houston-only inputs that must never reach the auth proxy pod.
+HOUSTON_ONLY_INPUTS = {
+    "global": {
+        "authProxy": {"enabled": True},
+        "plane": {"mode": "control"},
+        "controlPlaneHA": {
+            "enabled": True,
+            "globalBaseDomain": "astro.example.com",
+            "cpId": "00000000-0000-0000-0000-000000000001",
+        },
+        "nats": {"jetStream": {"enabled": True, "tls": True}},
+        "privateCaCerts": ["private-ca"],
+    },
+    "astronomer": {
+        "houston": {
+            "env": [{"name": "HOUSTON_ONLY", "value": "x"}],
+            "secret": [{"envName": "AUTH__OPENID_CONNECT__OKTA__CLIENT_SECRET", "secretName": "okta-secret", "secretKey": "value"}],
+        },
+    },
+}
+
+
+def by_kind_and_name(docs):
+    return {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
+
+
+def pod_secret_names(pod_spec):
+    """Every Secret a pod can read, through env, volumes or projected volumes."""
+    names = set()
+    for container in pod_spec["containers"] + pod_spec.get("initContainers", []):
+        for env in container.get("env") or []:
+            ref = (env.get("valueFrom") or {}).get("secretKeyRef")
+            if ref:
+                names.add(ref["name"])
+    for volume in pod_spec.get("volumes") or []:
+        if "secret" in volume:
+            names.add(volume["secret"]["secretName"])
+        for source in (volume.get("projected") or {}).get("sources", []):
+            if "secret" in source:
+                names.add(source["secret"]["name"])
+    return names
+
+
+def selects(selector, labels):
+    return selector.items() <= labels.items()
+
+
+def all_features(plane_mode, enabled=False, auth_proxy=None):
+    values = get_all_features()
+    values["global"].setdefault("plane", {})["mode"] = plane_mode
+    values["global"]["authProxy"] = {"enabled": enabled}
+    if auth_proxy:
+        values["astronomer"]["authProxy"] = auth_proxy
+    return values
+
+
+def comparable(docs):
+    """Docs with the values the chart generates randomly on every render blanked out."""
+
+    def scrub(node):
+        if isinstance(node, dict):
+            return {
+                key: "<random>" if key in ("data", "stringData") or key.startswith("checksum/") else scrub(value)
+                for key, value in node.items()
+            }
+        if isinstance(node, list):
+            return [scrub(item) for item in node]
+        return node
+
+    scrubbed = scrub(docs)
+    for doc in scrubbed:
+        for container in get_containers_by_name(doc).values() if doc["kind"] in ("Deployment", "StatefulSet") else []:
+            for env in container.get("env") or []:
+                if env["name"] == "REGISTRY_HTTP_SECRET":
+                    env["value"] = "<random>"
+    return sorted(scrubbed, key=lambda doc: (doc["kind"], doc["metadata"]["name"]))
+
+
+@pytest.mark.parametrize("plane_mode", ["unified", "control"])
+def test_settings_change_nothing_while_off(plane_mode):
+    """Snapshot equivalence: two renders are the single condition under test."""
+    baseline = render_chart(values=all_features(plane_mode))
+    with_settings = render_chart(values=all_features(plane_mode, auth_proxy=EVERY_AUTH_PROXY_SETTING))
+
+    assert comparable(with_settings) == comparable(baseline)
+
+
+@pytest.mark.parametrize(
+    "plane_mode,enabled",
+    [("unified", False), ("control", False), ("data", True)],
+    ids=["off-unified", "off-control", "on-data-plane"],
+)
+def test_nothing_renders_while_off(plane_mode, enabled):
+    docs = render_chart(values=all_features(plane_mode, enabled=enabled))
+
+    assert not [doc["metadata"]["name"] for doc in docs if "auth-proxy" in doc["metadata"]["name"]]
+    docs_by_name = by_kind_and_name(docs)
+    houston_config = docs_by_name.get(("ConfigMap", "release-name-houston-config"))
+    if houston_config:
+        production = yaml.safe_load(houston_config["data"]["production.yaml"])
+        assert "authProxy" not in production
+        assert "sessions" not in production["auth"]
+    houston_policy = docs_by_name.get(("NetworkPolicy", "release-name-houston-policy"))
+    if houston_policy:
+        assert AUTH_PROXY_PEER not in houston_policy["spec"]["ingress"][0]["from"]
+
+
+@pytest.mark.parametrize("secrets_from_files", [False, True], ids=["env", "files"])
+def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
+    values = {
+        **HOUSTON_ONLY_INPUTS,
+        "astronomer": {**HOUSTON_ONLY_INPUTS["astronomer"], "authProxy": {"secretsFromFiles": {"enabled": secrets_from_files}}},
+    }
+    docs = render_chart(values=values, show_only=[DEPLOYMENT])
+
+    assert len(docs) == 1
+    pod_spec = docs[0]["spec"]["template"]["spec"]
+    container = get_containers_by_name(docs[0])["houston-auth-proxy"]
+    env = get_env_vars_dict(container["env"])
+
+    database_env = {"HOUSTON_SECRETS_FROM_FILES", "DATABASE_URL_FILE"} if secrets_from_files else {"DATABASE_URL"}
+    assert set(env) == {"NODE_ENV", "PRISMA_CONNECTION_LIMIT", *database_env}
+    assert pod_secret_names(pod_spec) == {"release-name-houston-backend", "private-ca"}
+    assert {v["configMap"]["name"] for v in pod_spec["volumes"] if "configMap" in v} == {f"{NAME}-config"}
+    assert {m["mountPath"] for m in container["volumeMounts"]} == {
+        "/etc/ssl/certs",
+        "/tmp",
+        "/houston/node_modules/.cache",
+        "/houston/config/production.yaml",
+        "/houston/config/local-production.yaml",
+        "/usr/local/share/ca-certificates/private-ca.pem",
+        *({"/etc/astronomer/secrets"} if secrets_from_files else set()),
+    }
+    if secrets_from_files:
+        secret_volume = next(v for v in pod_spec["volumes"] if v["name"] == "auth-proxy-secrets")
+        assert [item["path"] for source in secret_volume["projected"]["sources"] for item in source["secret"]["items"]] == [
+            "DATABASE_URL"
+        ]
+    assert pod_spec["serviceAccountName"] == "default"
+    assert pod_spec["automountServiceAccountToken"] is False
+
+
+@pytest.mark.parametrize("kube_version", supported_k8s_versions)
+def test_houston_and_auth_proxy_selectors_never_overlap(kube_version):
+    docs = render_chart(
+        kube_version=kube_version,
+        values=ENABLED,
+        show_only=[DEPLOYMENT, SERVICE, PDB, HOUSTON_DEPLOYMENT, HOUSTON_SERVICE, HOUSTON_PDB],
+    )
+    docs_by_name = by_kind_and_name(docs)
+    proxy_pod = docs_by_name[("Deployment", NAME)]["spec"]["template"]["metadata"]["labels"]
+    houston_pod = docs_by_name[("Deployment", "release-name-houston")]["spec"]["template"]["metadata"]["labels"]
+    proxy_selectors = [
+        docs_by_name[("Deployment", NAME)]["spec"]["selector"]["matchLabels"],
+        docs_by_name[("Service", NAME)]["spec"]["selector"],
+        docs_by_name[("PodDisruptionBudget", f"{NAME}-pdb")]["spec"]["selector"]["matchLabels"],
+    ]
+    houston_selectors = [
+        docs_by_name[("Service", "release-name-houston")]["spec"]["selector"],
+        docs_by_name[("PodDisruptionBudget", "release-name-houston-pdb")]["spec"]["selector"]["matchLabels"],
+    ]
+
+    assert all(selects(s, proxy_pod) and not selects(s, houston_pod) for s in proxy_selectors)
+    assert all(selects(s, houston_pod) and not selects(s, proxy_pod) for s in houston_selectors)
+    assert docs_by_name[("PodDisruptionBudget", f"{NAME}-pdb")]["spec"]["maxUnavailable"] == 1
+
+
+@pytest.mark.parametrize("kube_version", supported_k8s_versions)
+@pytest.mark.parametrize("autoscaling", [False, True], ids=["fixed", "autoscaled"])
+def test_replicas_belong_to_the_hpa_while_autoscaling(kube_version, autoscaling):
+    docs = render_chart(
+        kube_version=kube_version,
+        values={**ENABLED, "astronomer": {"authProxy": {"autoscaling": {"enabled": autoscaling}}}},
+        show_only=[DEPLOYMENT, HPA],
+    )
+    docs_by_name = by_kind_and_name(docs)
+    deployment = docs_by_name[("Deployment", NAME)]
+    hpa = docs_by_name.get(("HorizontalPodAutoscaler", NAME))
+
+    if autoscaling:
+        assert "replicas" not in deployment["spec"]
+        assert hpa["apiVersion"] == "autoscaling/v2"
+        assert hpa["spec"]["scaleTargetRef"] == {"apiVersion": "apps/v1", "kind": "Deployment", "name": NAME}
+        assert (hpa["spec"]["minReplicas"], hpa["spec"]["maxReplicas"]) == (2, 6)
+    else:
+        assert deployment["spec"]["replicas"] == 2
+        assert hpa is None
+
+
+def test_houston_and_auth_proxy_find_each_other():
+    docs = render_chart(values=ENABLED, show_only=[DEPLOYMENT, SERVICE, CONFIGMAP, HOUSTON_SERVICE, HOUSTON_CONFIGMAP])
+    docs_by_name = by_kind_and_name(docs)
+    proxy_service = docs_by_name[("Service", NAME)]
+    proxy_port = proxy_service["spec"]["ports"][0]
+    houston_service = docs_by_name[("Service", "release-name-houston")]
+    houston_config = yaml.safe_load(docs_by_name[("ConfigMap", "release-name-houston-config")]["data"]["production.yaml"])
+    proxy_config = yaml.safe_load(docs_by_name[("ConfigMap", f"{NAME}-config")]["data"]["production.yaml"])
+    container_ports = get_containers_by_name(docs_by_name[("Deployment", NAME)])["houston-auth-proxy"]["ports"]
+
+    assert houston_config["authProxy"] == {"enabled": True, "serviceName": NAME, "port": proxy_port["port"]}
+    assert {
+        "name": proxy_port["targetPort"],
+        "containerPort": proxy_config["authProxy"]["port"],
+        "protocol": "TCP",
+    } in container_ports
+    houston_port = houston_service["spec"]["ports"][0]["port"]
+    assert proxy_config["authProxy"]["houstonUrl"] == f"http://{houston_service['metadata']['name']}:{houston_port}"
+
+
+def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins():
+    sessions = {"cacheTTL": "0s", "ui": {"idle": "15m"}}
+    docs = render_chart(
+        values={
+            "global": {
+                "authProxy": {"enabled": True},
+                "controlPlaneHA": {"enabled": True, "globalBaseDomain": "astro.example.com", "cookieName": "cp1_auth"},
+            },
+            "astronomer": {
+                "authProxy": {"sessions": sessions, "config": {"auth": {"sessions": {"cacheTTL": "1s"}}}},
+                "houston": {"config": {"cors": {"allowedOrigins": ["https://extra.example.com"]}}},
+            },
+        },
+        show_only=[CONFIGMAP, HOUSTON_CONFIGMAP],
+    )
+    docs_by_name = by_kind_and_name(docs)
+    proxy_data = docs_by_name[("ConfigMap", f"{NAME}-config")]["data"]
+    proxy_config = yaml.safe_load(proxy_data["production.yaml"])
+    houston_config = yaml.safe_load(docs_by_name[("ConfigMap", "release-name-houston-config")]["data"]["production.yaml"])
+
+    assert proxy_config["auth"]["sessions"] == houston_config["auth"]["sessions"] == sessions
+    assert proxy_config["cors"]["allowedOrigins"] == ["https://extra.example.com"]
+    assert proxy_config["helm"] == {
+        key: houston_config["helm"][key] for key in ("baseDomain", "controlPlaneHA", "globalBaseDomain", "cookieName")
+    }
+    assert yaml.safe_load(proxy_data["local-production.yaml"]) == {"auth": {"sessions": {"cacheTTL": "1s"}}}
+
+
+@pytest.mark.parametrize(
+    "auth_sidecar,ingress_peers",
+    [
+        (
+            False,
+            [{"podSelector": {"matchLabels": {"tier": "nginx", "component": "cp-ingress-controller", "release": "release-name"}}}],
+        ),
+        (True, [{"namespaceSelector": {"matchLabels": {"network.openshift.io/policy-group": "ingress"}}}]),
+    ],
+    ids=["ingress-nginx", "auth-sidecar"],
+)
+def test_ingress_reaches_the_auth_proxy_and_the_auth_proxy_reaches_houston(auth_sidecar, ingress_peers):
+    docs = render_chart(
+        values={"global": {"authProxy": {"enabled": True}, "authSidecar": {"enabled": auth_sidecar}}},
+        show_only=[NETWORKPOLICY, HOUSTON_NETWORKPOLICY],
+    )
+    docs_by_name = by_kind_and_name(docs)
+    proxy_policy = docs_by_name[("NetworkPolicy", f"{NAME}-policy")]["spec"]
+    houston_peers = docs_by_name[("NetworkPolicy", "release-name-houston-policy")]["spec"]["ingress"][0]["from"]
+
+    assert proxy_policy["podSelector"]["matchLabels"] == AUTH_PROXY_PEER["podSelector"]["matchLabels"]
+    assert proxy_policy["ingress"] == [{"from": ingress_peers, "ports": [{"protocol": "TCP", "port": 8872}]}]
+    assert AUTH_PROXY_PEER in houston_peers

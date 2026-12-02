@@ -1,0 +1,27 @@
+#########################################
+## Astronomer Auth Proxy NetworkPolicy ##
+#########################################
+{{- if and .Values.global.networkPolicy.enabled (eq (include "authProxy.enabled" .) "true") }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "authProxy.serviceName" . }}-policy
+  labels:
+    tier: astronomer
+    component: {{ include "authProxy.name" . }}-policy
+    release: {{ .Release.Name }}
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+    heritage: {{ .Release.Service }}
+    plane: {{ .Values.global.plane.mode }}
+spec:
+  podSelector:
+    matchLabels: {{- include "authProxy.selectorLabels" . | nindent 6 }}
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    {{- include "astronomer.ingressControllerPeers" . | nindent 4 }}
+    ports:
+    - protocol: TCP
+      port: {{ include "authProxy.port" . }}
+{{- end }}

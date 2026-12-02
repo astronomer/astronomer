@@ -59,6 +59,19 @@ alertmanager:
       command:
       - /bin/true
 astronomer:
+  authProxy:
+    startupProbe:
+      exec:
+        command:
+        - /bin/true
+    livenessProbe:
+      exec:
+        command:
+        - /bin/true
+    readinessProbe:
+      exec:
+        command:
+        - /bin/true
   astroUI:
     startupProbe:
       exec:
@@ -480,6 +493,8 @@ vector:
         command:
         - /bin/true
 global:
+  authProxy:
+    enabled: true
   airflowOperator:
     enabled: true
   authSidecar:

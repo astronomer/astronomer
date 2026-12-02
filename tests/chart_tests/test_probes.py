@@ -127,6 +127,12 @@ class TestDefaultProbes:
             "periodSeconds": 10,
         },
         "grafana_grafana": {"httpGet": {"path": "/api/health", "port": 3000}, "initialDelaySeconds": 10, "periodSeconds": 10},
+        "houston-auth-proxy_houston-auth-proxy": {
+            "httpGet": {"path": "/bff/healthz", "port": "http"},
+            "periodSeconds": 10,
+            "timeoutSeconds": 5,
+            "failureThreshold": 3,
+        },
         "houston-worker_vector": {
             "httpGet": {"path": "/health", "port": 8686},
             "initialDelaySeconds": 15,
@@ -257,6 +263,12 @@ class TestDefaultProbes:
             "periodSeconds": 10,
         },
         "grafana_grafana": {"httpGet": {"path": "/api/health", "port": 3000}, "initialDelaySeconds": 10, "periodSeconds": 10},
+        "houston-auth-proxy_houston-auth-proxy": {
+            "httpGet": {"path": "/bff/healthz", "port": "http"},
+            "periodSeconds": 5,
+            "timeoutSeconds": 5,
+            "failureThreshold": 3,
+        },
         "houston-worker_vector": {
             "httpGet": {"path": "/health", "port": 8686},
             "initialDelaySeconds": 5,

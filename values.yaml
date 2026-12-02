@@ -33,6 +33,12 @@ global:
   clusterLocalServiceAuth:
     token: ""
 
+  # -- Put the auth proxy (BFF) in front of Houston, so browsers and the CLI hold opaque,
+  # revocable sessions instead of Houston JWTs. Control plane only; tune under astronomer.authProxy.
+  # @default -- false
+  authProxy:
+    enabled: false
+
   # Control Plane High Availability: run multiple active CPs serving traffic concurrently within a region.
   # Default false keeps single-CP installs unchanged (no behavior change).
   controlPlaneHA:

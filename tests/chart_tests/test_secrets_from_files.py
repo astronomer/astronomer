@@ -79,6 +79,7 @@ FULL_VALUES = {
     "global": {
         "plane": {"mode": "unified"},
         "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+        "authProxy": {"enabled": True},
     },
     "astronomer": ALL_CRONJOBS,
 }
@@ -180,7 +181,7 @@ class TestSecretsFromFilesDefaults:
                 assert "HOUSTON_SECRETS_FROM_FILES" not in env_vars
                 assert "REGISTRY__AUTH_HEADER_FILE" not in env_vars
             volume_names = {v["name"] for v in spec.get("volumes") or []}
-            assert not {"houston-secrets", "navigator-secrets", "dp-link-secrets"} & volume_names
+            assert not {"houston-secrets", "navigator-secrets", "dp-link-secrets", "auth-proxy-secrets"} & volume_names
 
 
 class TestSecretsFromFilesEnabled:
@@ -201,7 +202,7 @@ class TestSecretsFromFilesEnabled:
         for name, spec in workloads:
             volumes = {v["name"]: v for v in spec.get("volumes") or []}
             secret_volume = next(
-                (v for v in ("houston-secrets", "navigator-secrets", "dp-link-secrets") if v in volumes),
+                (v for v in ("houston-secrets", "navigator-secrets", "dp-link-secrets", "auth-proxy-secrets") if v in volumes),
                 None,
             )
             # Every houston-family workload must be wired; a new one that isn't
@@ -3544,6 +3545,9 @@ def test_cp_id_is_a_file_in_every_houston_workload_under_ha():
 
     checked = 0
     for name, spec in houston_family_pod_specs(docs):
+        # The auth proxy gets only the database connection; CP_ID is not part of it.
+        if name == "release-name-houston-auth-proxy":
+            continue
         for container in spec["containers"]:
             env_vars = get_env_vars_dict(container.get("env") or [])
             if env_vars.get("HOUSTON_SECRETS_FROM_FILES") != "true":

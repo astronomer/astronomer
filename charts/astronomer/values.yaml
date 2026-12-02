@@ -586,6 +586,69 @@ houston:
     livenessProbe: {}
     startupProbe: {}
 
+# -- The auth proxy (BFF), turned on by global.authProxy.enabled. Gets only its own config and the
+# database connection, never Houston's config file, JWT signing key or IdP secrets.
+authProxy:
+  # -- Number of replicas while autoscaling is off
+  # @default -- 2
+  replicas: 2
+
+  # -- The most database connections each pod keeps open; every replica has its own pool.
+  # @default -- 5
+  prismaConnectionLimit: 5
+
+  # -- Read secrets from files under /etc/astronomer/secrets instead of environment variables.
+  # @default -- inherits global.secretsFromFiles.enabled
+  secretsFromFiles:
+    enabled: ~
+
+  # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
+  # proxy's and Houston's config so they agree. Empty keeps houston-api's defaults.
+  sessions: {}
+
+  # -- Overrides applied over the config the chart generates
+  config: {}
+
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+  # -- Scale the auth proxy on CPU. When on, `replicas` is ignored.
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+  # -- Applies while global.podDisruptionBudgets.enabled is true
+  podDisruptionBudget:
+    maxUnavailable: 1
+
+  startupProbe:
+    httpGet:
+      path: /bff/healthz
+      port: http
+    periodSeconds: 5
+    failureThreshold: 30
+  livenessProbe:
+    httpGet:
+      path: /bff/healthz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /bff/healthz
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 3
+
 # -- DP-Link configuration for data plane linking
 dpLink:
   # -- Load dp-link's secrets from files mounted at /etc/astronomer/secrets instead of

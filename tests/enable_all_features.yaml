@@ -42,6 +42,8 @@ astronomer:
     worker:
       enabled: true
 global:
+  authProxy:
+    enabled: true
   airflowOperator:
     enabled: true
   authSidecar:

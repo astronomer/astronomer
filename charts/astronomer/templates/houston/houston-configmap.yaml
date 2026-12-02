@@ -56,6 +56,11 @@ data:
 
       github:
         enabled: true
+      {{- if eq (include "authProxy.enabled" .) "true" }}
+      {{- with .Values.authProxy.sessions }}
+      sessions: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
 
     {{- if .Values.global.nats.jetStream.enabled }}
     nats:
@@ -66,18 +71,7 @@ data:
       mode: {{ .Values.global.plane.mode }}
 
     helm:
-      baseDomain: {{ .Values.global.baseDomain }}
-      {{- if .Values.global.controlPlaneHA.enabled }}
-      controlPlaneHA:
-        enabled: {{ .Values.global.controlPlaneHA.enabled }}
-      globalBaseDomain: {{ .Values.global.controlPlaneHA.globalBaseDomain }}
-      {{- with .Values.global.controlPlaneHA.cookieDomain }}
-      cookieDomain: {{ . }}
-      {{- end }}
-      {{- with .Values.global.controlPlaneHA.cookieName }}
-      cookieName: {{ . }}
-      {{- end }}
-      {{- end }}
+      {{- include "houston.helmDomainConfig" . | nindent 6 }}
       {{- if .Values.global.dataPlaneFailover.enabled }}
       dataPlaneFailover:
         enabled: {{ .Values.global.dataPlaneFailover.enabled }}
@@ -717,6 +711,13 @@ data:
 
     customRBAC:
       enabled: {{ .Values.global.customRBAC.enabled }}
+    {{- if eq (include "authProxy.enabled" .) "true" }}
+
+    authProxy:
+      enabled: true
+      serviceName: {{ include "authProxy.serviceName" . }}
+      port: {{ include "authProxy.port" . }}
+    {{- end }}
 
   # These are any user-specified config overrides.
   local-production.yaml: |
