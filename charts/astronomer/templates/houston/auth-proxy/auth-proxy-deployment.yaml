@@ -117,14 +117,37 @@ spec:
               readOnly: true
             {{- end }}
             {{- include "custom_ca_volume_mounts" . | indent 12 }}
-          {{- with .Values.authProxy.startupProbe }}
-          startupProbe: {{- tpl (toYaml .) $ | nindent 12 }}
+          {{- if .Values.authProxy.startupProbe }}
+          startupProbe: {{- tpl (toYaml .Values.authProxy.startupProbe) $ | nindent 12 }}
+          {{- else }}
+          startupProbe:
+            httpGet:
+              path: /bff/healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
           {{- end }}
-          {{- with .Values.authProxy.livenessProbe }}
-          livenessProbe: {{- tpl (toYaml .) $ | nindent 12 }}
+          {{- if .Values.authProxy.livenessProbe }}
+          livenessProbe: {{- tpl (toYaml .Values.authProxy.livenessProbe) $ | nindent 12 }}
+          {{- else }}
+          livenessProbe:
+            httpGet:
+              path: /bff/healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           {{- end }}
-          {{- with .Values.authProxy.readinessProbe }}
-          readinessProbe: {{- tpl (toYaml .) $ | nindent 12 }}
+          {{- if .Values.authProxy.readinessProbe }}
+          readinessProbe: {{- tpl (toYaml .Values.authProxy.readinessProbe) $ | nindent 12 }}
+          {{- else }}
+          readinessProbe:
+            httpGet:
+              path: /bff/healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
           {{- end }}
       volumes:
         - name: etc-ssl-certs

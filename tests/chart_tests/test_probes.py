@@ -11,6 +11,9 @@ include_kind_list = ["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Cr
 # startupProbe on its operator container; exclude it from the cross-cutting guard.
 startup_probe_excluded_components = {"external-secrets"}
 
+# Kubernetes rejects a probe that sets more than one of these.
+PROBE_HANDLERS = {"exec", "httpGet", "tcpSocket", "grpc"}
+
 customize_all_probes = yaml.safe_load(
     ((git_root_dir) / "tests" / "chart_tests" / "test_data" / "enable_all_probes.yaml").read_text()
 )
@@ -31,6 +34,8 @@ class TestCustomProbes:
             assert container["livenessProbe"] != {}
             assert container["readinessProbe"] != {}
             assert container["startupProbe"] != {}
+            for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
+                assert len(PROBE_HANDLERS & container[probe].keys()) == 1, f"{probe} must have exactly one handler"
 
 
 class TestStartupProbes:

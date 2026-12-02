@@ -631,26 +631,10 @@ authProxy:
   podDisruptionBudget:
     maxUnavailable: 1
 
-  startupProbe:
-    httpGet:
-      path: /bff/healthz
-      port: http
-    periodSeconds: 5
-    failureThreshold: 30
-  livenessProbe:
-    httpGet:
-      path: /bff/healthz
-      port: http
-    periodSeconds: 10
-    timeoutSeconds: 5
-    failureThreshold: 3
-  readinessProbe:
-    httpGet:
-      path: /bff/healthz
-      port: http
-    periodSeconds: 5
-    timeoutSeconds: 5
-    failureThreshold: 3
+  # -- Each replaces the chart's httpGet probe on /bff/healthz whole
+  startupProbe: {}
+  livenessProbe: {}
+  readinessProbe: {}
 
 # -- DP-Link configuration for data plane linking
 dpLink:
