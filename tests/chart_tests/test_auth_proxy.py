@@ -146,6 +146,21 @@ def test_nothing_renders_while_off(plane_mode, enabled):
         assert AUTH_PROXY_PEER not in houston_policy["spec"]["ingress"][0]["from"]
 
 
+@pytest.mark.parametrize(
+    "global_switch,template",
+    [("podDisruptionBudgets", PDB), ("networkPolicy", NETWORKPOLICY)],
+    ids=["pdb", "networkpolicy"],
+)
+@pytest.mark.parametrize("switch_on", [True, False], ids=["on", "off"])
+def test_pdb_and_networkpolicy_follow_their_global_switches(global_switch, template, switch_on):
+    docs = render_chart(
+        values={"global": {"authProxy": {"enabled": True}, global_switch: {"enabled": switch_on}}},
+        show_only=[template],
+    )
+
+    assert len(docs) == int(switch_on)
+
+
 @pytest.mark.parametrize("secrets_from_files", [False, True], ids=["env", "files"])
 def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     values = {
