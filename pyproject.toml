@@ -34,6 +34,7 @@ exclude-newer = "7 days"
 [tool.uv.exclude-newer-package]
 pytest = "2026-10-30T13Z"
 oauthlib = "2026-11-05T22Z"
+semver = "2026-11-26T10Z"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
