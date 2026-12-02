@@ -55,6 +55,7 @@ LOADER_SECRET_VOLUMES = {
     "houston-registry-auth-secret",
     "navigator-secrets",
     "dp-link-secrets",
+    "auth-proxy-secrets",
 }
 
 SECRET_FILE_MODE = 0o440
@@ -1116,6 +1117,7 @@ GATED_WORKLOADS = {
     "release-name-houston-worker",
     "release-name-navigator",
     "release-name-dp-link",
+    "release-name-houston-auth-proxy",
     "release-name-houston-db-migrations",
     "release-name-houston-upgrade-deployments",
 } | HOUSTON_CRONJOBS
@@ -1128,6 +1130,7 @@ def full_feature_values(enabled=True, plane="unified"):
             "secretsFromFiles": {"enabled": enabled},
             "dbBootstrapper": db_bootstrapper_toggle(enabled),
             "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+            "authProxy": {"enabled": True},
         },
         "astronomer": {
             "houston": {**ALL_CRONJOBS["houston"]},
@@ -3624,6 +3627,7 @@ STRICT_ALL_ON = {
         "secretsFromFiles": {"enabled": True},
         "dbBootstrapper": db_bootstrapper_toggle(True),
         "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+        "authProxy": {"enabled": True},
         "laminar": {"enabled": True},
         "postgresql": {"enabled": True},
         "prometheusPostgresExporter": {"enabled": True},

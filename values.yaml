@@ -33,8 +33,8 @@ global:
   clusterLocalServiceAuth:
     token: ""
 
-  # -- Put the auth proxy (BFF) in front of Houston, so browsers and the CLI hold opaque,
-  # revocable sessions instead of Houston JWTs. Control plane only; tune under astronomer.authProxy.
+  # -- Deploy the auth proxy (BFF), which swaps Houston JWTs for opaque, revocable sessions.
+  # Deploys it only: Houston's ingress still routes to Houston. Control plane only; tune under astronomer.authProxy.
   # @default -- false
   authProxy:
     enabled: false
