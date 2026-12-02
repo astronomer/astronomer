@@ -180,6 +180,14 @@ heritage: {{ .Release.Service }}
 plane: {{ .Values.global.plane.mode }}
 {{- end -}}
 
+{{- define "authProxy.databaseUrlEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ template "houston.backendSecret" . }}
+      key: connection
+{{- end -}}
+
 {{- define "houston.helmDomainConfig" -}}
 baseDomain: {{ .Values.global.baseDomain }}
 {{- if .Values.global.controlPlaneHA.enabled }}

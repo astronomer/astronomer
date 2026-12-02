@@ -1,7 +1,10 @@
+import subprocess
+
 import pytest
 import yaml
 
 from tests import supported_k8s_versions
+from tests.chart_tests.test_secrets_from_files import SENTINEL
 from tests.utils import get_all_features, get_containers_by_name, get_env_vars_dict
 from tests.utils.chart import render_chart
 
@@ -97,15 +100,15 @@ def comparable(docs):
 
     def scrub(node):
         if isinstance(node, dict):
-            return {
-                key: "<random>" if key in ("data", "stringData") or key.startswith("checksum/") else scrub(value)
-                for key, value in node.items()
-            }
+            return {key: "<random>" if key.startswith("checksum/") else scrub(value) for key, value in node.items()}
         if isinstance(node, list):
             return [scrub(item) for item in node]
         return node
 
-    scrubbed = scrub(docs)
+    def random_data(doc):
+        return doc["kind"] == "Secret" or (doc["kind"], doc["metadata"]["name"]) == ("ConfigMap", "release-name-cluster-local-data")
+
+    scrubbed = scrub([{**doc, "data": None, "stringData": None} if random_data(doc) else doc for doc in docs])
     for doc in scrubbed:
         for container in get_containers_by_name(doc).values() if doc["kind"] in ("Deployment", "StatefulSet") else []:
             for env in container.get("env") or []:
@@ -176,6 +179,18 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
         ]
     assert pod_spec["serviceAccountName"] == "default"
     assert pod_spec["automountServiceAccountToken"] is False
+
+
+@pytest.mark.parametrize("database_url,ready", [(SENTINEL, False), ("postgresql://u:p@db/houston", True)], ids=["sentinel", "real"])
+def test_pod_waits_for_houston_to_bootstrap_the_database_url(database_url, ready):
+    docs = render_chart(values=ENABLED, show_only=[DEPLOYMENT])
+    containers = get_containers_by_name(docs[0], include_init_containers=True)
+    gate = containers["wait-for-bootstrap"]
+    database_env = [e for e in containers["houston-auth-proxy"]["env"] if e["name"] == "DATABASE_URL"]
+
+    assert gate["env"] == database_env
+    result = subprocess.run(gate["command"], env={"DATABASE_URL": database_url}, capture_output=True, check=False)
+    assert (result.returncode == 0) is ready
 
 
 @pytest.mark.parametrize("kube_version", supported_k8s_versions)

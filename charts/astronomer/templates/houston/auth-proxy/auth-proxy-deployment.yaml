@@ -57,6 +57,22 @@ spec:
           resources: {{- toYaml .Values.authProxy.resources | nindent 12 }}
         {{- if $secretsFromFiles }}
         {{- include "astronomer.waitForSecretFile" (dict "ctx" $ "image" (include "houston.image" $) "pullPolicy" .Values.images.houston.pullPolicy "resources" .Values.authProxy.resources "volume" "auth-proxy-secrets" "path" "/etc/astronomer/secrets/DATABASE_URL") | nindent 8 }}
+        {{- else }}
+        {{- /* Unlike Houston, the proxy has no bootstrapper of its own; failing here lets the kubelet retry with fresh env until Houston's has run. */}}
+        - name: wait-for-bootstrap
+          image: {{ template "houston.image" . }}
+          imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+          securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 12 }}
+          resources: {{- toYaml .Values.authProxy.resources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ "$DATABASE_URL" = "{{ include "astronomer.secretSentinel" . }}" ]; then
+                echo "waiting for the bootstrapper to populate DATABASE_URL" >&2
+                exit 1
+              fi
+          env: {{- include "authProxy.databaseUrlEnv" . | nindent 12 }}
         {{- end }}
       containers:
         - name: {{ include "authProxy.name" . }}
@@ -80,11 +96,7 @@ spec:
             - name: DATABASE_URL_FILE
               value: /etc/astronomer/secrets/DATABASE_URL
             {{- else }}
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ template "houston.backendSecret" . }}
-                  key: connection
+            {{- include "authProxy.databaseUrlEnv" . | nindent 12 }}
             {{- end }}
           volumeMounts:
             - name: etc-ssl-certs
