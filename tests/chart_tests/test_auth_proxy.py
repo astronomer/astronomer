@@ -119,7 +119,7 @@ def comparable(docs):
 
 @pytest.mark.parametrize("plane_mode", ["unified", "control"])
 def test_settings_change_nothing_while_off(plane_mode):
-    """Snapshot equivalence: two renders are the single condition under test."""
+    """Settings under astronomer.authProxy change no rendered object while the proxy is off."""
     baseline = render_chart(values=all_features(plane_mode))
     with_settings = render_chart(values=all_features(plane_mode, auth_proxy=EVERY_AUTH_PROXY_SETTING))
 
@@ -178,6 +178,14 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     assert set(env) == {"NODE_ENV", "PRISMA_CONNECTION_LIMIT", *database_env}
     assert pod_secret_names(pod_spec) == {"release-name-houston-backend", "private-ca"}
     assert {v["configMap"]["name"] for v in pod_spec["volumes"] if "configMap" in v} == {f"{NAME}-config"}
+    assert {v["name"] for v in pod_spec["volumes"]} == {
+        "etc-ssl-certs",
+        "tmp",
+        "auth-proxy-config",
+        "auth-proxy-secrets",
+        "private-ca",
+    } - (set() if secrets_from_files else {"auth-proxy-secrets"})
+    assert not [c["name"] for c in pod_spec["containers"] + pod_spec["initContainers"] if "envFrom" in c]
     assert {m["mountPath"] for m in container["volumeMounts"]} == {
         "/etc/ssl/certs",
         "/tmp",
@@ -194,6 +202,24 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
         ]
     assert pod_spec["serviceAccountName"] == "default"
     assert pod_spec["automountServiceAccountToken"] is False
+
+
+@pytest.mark.parametrize("probe", ["startupProbe", "livenessProbe", "readinessProbe"])
+def test_probe_overrides_replace_the_defaults(probe):
+    override = {"exec": {"command": ["/bin/true"]}, "periodSeconds": 7}
+    docs = render_chart(values={**ENABLED, "astronomer": {"authProxy": {probe: override}}}, show_only=[DEPLOYMENT])
+
+    assert get_containers_by_name(docs[0])["houston-auth-proxy"][probe] == override
+
+
+def test_pod_rolls_when_the_database_url_changes():
+    docs = by_kind_and_name(render_chart(values=ENABLED, show_only=[DEPLOYMENT, HOUSTON_DEPLOYMENT]))
+    annotations = {name: doc["spec"]["template"]["metadata"]["annotations"] for (_, name), doc in docs.items()}
+
+    assert (
+        annotations[NAME]["checksum/houston-backend-secret"]
+        == annotations["release-name-houston"]["checksum/houston-backend-secret"]
+    )
 
 
 @pytest.mark.parametrize("database_url,ready", [(SENTINEL, False), ("postgresql://u:p@db/houston", True)], ids=["sentinel", "real"])
