@@ -603,8 +603,11 @@ authProxy:
     enabled: ~
 
   # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
-  # proxy's and Houston's config so they agree. Empty keeps houston-api's defaults.
-  sessions: {}
+  # proxy's and Houston's config so they agree. Unset lifetimes and rotation keep houston-api's defaults.
+  sessions:
+    # -- Seconds each auth proxy replica caches a session, and the cap Houston puts on the Airflow
+    # ingress auth cache; bounds how long a revoked session keeps working. 0 turns caching off.
+    cacheTTL: 10
 
   # -- Overrides applied over the config the chart generates
   config: {}

@@ -30,7 +30,7 @@ EVERY_AUTH_PROXY_SETTING = {
     "replicas": 7,
     "prismaConnectionLimit": 9,
     "secretsFromFiles": {"enabled": True},
-    "sessions": {"cacheTTL": "0s"},
+    "sessions": {"cacheTTL": 0},
     "config": {"foo": "bar"},
     "autoscaling": {"enabled": True},
     "podDisruptionBudget": {"maxUnavailable": 2},
@@ -245,8 +245,12 @@ def test_houston_and_auth_proxy_find_each_other():
     assert proxy_config["authProxy"]["houstonUrl"] == f"http://{houston_service['metadata']['name']}:{houston_port}"
 
 
-def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins():
-    sessions = {"cacheTTL": "0s", "ui": {"idle": "15m"}}
+@pytest.mark.parametrize(
+    "sessions,expected_sessions",
+    [({}, {"cacheTTL": 10}), ({"cacheTTL": 0, "ui": {"idle": "15m"}}, {"cacheTTL": 0, "ui": {"idle": "15m"}})],
+    ids=["default-cache-ttl", "overridden"],
+)
+def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins(sessions, expected_sessions):
     docs = render_chart(
         values={
             "global": {
@@ -254,7 +258,7 @@ def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins():
                 "controlPlaneHA": {"enabled": True, "globalBaseDomain": "astro.example.com", "cookieName": "cp1_auth"},
             },
             "astronomer": {
-                "authProxy": {"sessions": sessions, "config": {"auth": {"sessions": {"cacheTTL": "1s"}}}},
+                "authProxy": {"sessions": sessions, "config": {"auth": {"sessions": {"cacheTTL": 1}}}},
                 "houston": {"config": {"cors": {"allowedOrigins": ["https://extra.example.com"]}}},
             },
         },
@@ -265,12 +269,12 @@ def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins():
     proxy_config = yaml.safe_load(proxy_data["production.yaml"])
     houston_config = yaml.safe_load(docs_by_name[("ConfigMap", "release-name-houston-config")]["data"]["production.yaml"])
 
-    assert proxy_config["auth"]["sessions"] == houston_config["auth"]["sessions"] == sessions
+    assert proxy_config["auth"]["sessions"] == houston_config["auth"]["sessions"] == expected_sessions
     assert proxy_config["cors"]["allowedOrigins"] == ["https://extra.example.com"]
     assert proxy_config["helm"] == {
         key: houston_config["helm"][key] for key in ("baseDomain", "controlPlaneHA", "globalBaseDomain", "cookieName")
     }
-    assert yaml.safe_load(proxy_data["local-production.yaml"]) == {"auth": {"sessions": {"cacheTTL": "1s"}}}
+    assert yaml.safe_load(proxy_data["local-production.yaml"]) == {"auth": {"sessions": {"cacheTTL": 1}}}
 
 
 @pytest.mark.parametrize(
