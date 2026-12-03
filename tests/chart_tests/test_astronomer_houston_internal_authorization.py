@@ -286,3 +286,19 @@ def test_data_plane_prometheus_renders_nothing_new_with_the_auth_proxy_flag(auth
         for doc in docs
         if any(marker in str(doc) for marker in ["apc_upstream_cookie", "auth-always-set-cookie", "checksum/auth-sidecar-config"])
     ] == []
+
+
+@pytest.mark.parametrize(
+    "pod_annotations",
+    [{"global": {"podAnnotations": {"team": "monitoring"}}}, {"grafana": {"podAnnotations": {"team": "monitoring"}}}],
+    ids=["global", "grafana"],
+)
+def test_grafana_keeps_pod_annotations_beside_the_auth_sidecar_checksum(pod_annotations):
+    values = {"global": {"authProxy": {"enabled": True}, "authSidecar": {"enabled": True}}}
+    values["global"] |= pod_annotations.get("global", {})
+    values |= {key: value for key, value in pod_annotations.items() if key != "global"}
+    docs = render_chart(values=values, show_only=["charts/grafana/templates/grafana-deployment.yaml"])
+
+    annotations = docs[0]["spec"]["template"]["metadata"]["annotations"]
+    assert annotations["team"] == "monitoring"
+    assert annotations["checksum/auth-sidecar-config"]

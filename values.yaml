@@ -36,7 +36,7 @@ global:
     token: ""
 
   # -- Deploy the auth proxy (BFF), which swaps Houston JWTs for opaque, revocable sessions.
-  # Deploys it only: Houston's ingress still routes to Houston. Control plane only; tune under astronomer.authProxy.
+  # Houston's ingress still routes to Houston; the monitoring UIs check auth through it and stop receiving session cookies. Control plane only; tune under astronomer.authProxy.
   # @default -- false
   authProxy:
     enabled: false
