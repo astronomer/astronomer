@@ -28,9 +28,14 @@ auth-flow URL regardless of annotation key.
 {{- end -}}
 {{- end -}}
 
+{{/* Falls back to cluster.local because `helm upgrade --reuse-values` drops chart defaults the old release lacked. */}}
+{{- define "global.clusterDomain" -}}
+{{- .Values.global.clusterDomain | default "cluster.local" -}}
+{{- end -}}
+
 {{ define "houston.internalauthurl" -}}
 {{- if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
-nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:8871/v1/authorization
+nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:8871/v1/authorization
 {{- else }}
 nginx.ingress.kubernetes.io/auth-url: https://houston.{{ include "global.authBaseDomain" . }}/v1/authorization
 {{- end }}

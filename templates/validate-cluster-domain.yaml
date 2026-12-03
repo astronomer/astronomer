@@ -1,9 +1,7 @@
 {{- /*
-Every in-cluster hostname is built as <svc>.<ns>.svc.<clusterDomain>, so an empty or malformed value
-would render unresolvable hosts across the platform. Emits no Kubernetes object.
+Every in-cluster hostname is built as <svc>.<ns>.svc.<clusterDomain>, so a malformed value would
+render unresolvable hosts across the platform. Emits no Kubernetes object.
 */ -}}
-{{- if not .Values.global.clusterDomain }}
-{{- fail "global.clusterDomain must not be empty; set it to the kubelet --cluster-domain (default cluster.local)" }}
-{{- else if not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*$" (toString .Values.global.clusterDomain)) }}
+{{- if not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*$" (include "global.clusterDomain" .)) }}
 {{- fail "global.clusterDomain must be a DNS domain such as cluster.local, with no leading or trailing dot" }}
 {{- end }}

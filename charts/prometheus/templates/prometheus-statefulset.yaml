@@ -208,7 +208,7 @@ spec:
             - name: DATABASE_SCHEMA_NAME
               value: {{ .Values.global.houston.database.schemaName | quote }}
             - name: CLUSTER_DOMAIN
-              value: {{ .Values.global.clusterDomain | quote }}
+              value: {{ include "global.clusterDomain" . | quote }}
             - name: CLUSTER_TABLE_NAME
               value: Cluster
             - name: DEPLOYMENT_TABLE_NAME

@@ -29,7 +29,7 @@ spec:
             prefix: /
       route:
         - destination:
-            host: {{ template "grafana.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}
+            host: {{ template "grafana.fullname" . }}.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
             port:
               number: {{ .Values.global.authSidecar.port }}
 {{- end }}

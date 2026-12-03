@@ -30,7 +30,7 @@ spec:
             prefix: /
       route:
         - destination:
-            host: {{ .Release.Name }}-astro-ui.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}
+            host: {{ .Release.Name }}-astro-ui.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
             port:
               number: {{ .Values.ports.astroUIHTTP }}
 ---

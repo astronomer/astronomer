@@ -30,7 +30,7 @@ spec:
           rewrite: /metadata
       route:
         - destination:
-            host: {{ .Release.Name }}-commander.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}
+            host: {{ .Release.Name }}-commander.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
             port:
               number: {{ .Values.ports.commanderHTTP }}
 {{- end }}

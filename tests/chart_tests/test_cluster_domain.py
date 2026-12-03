@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 
 import pytest
 import yaml
@@ -156,12 +157,13 @@ def test_laminar_receives_cluster_domain():
     assert env_vars["laminar_cluster_domain"] == CUSTOM_CLUSTER_DOMAIN
 
 
-@pytest.mark.parametrize("cluster_domain", ["", None])
-def test_empty_cluster_domain_is_rejected(cluster_domain):
-    with pytest.raises(Exception) as err:
-        render_chart(values={"global": {"clusterDomain": cluster_domain}})
+@pytest.mark.parametrize("cluster_domain", ["", None], ids=["empty", "missing"])
+def test_unset_cluster_domain_falls_back_to_cluster_local(cluster_domain):
+    # A null value drops the key, as `helm upgrade --reuse-values` does for a release that predates it.
+    rendered = rendered_text_by_object(scenario_values("unified", global_overrides={"clusterDomain": cluster_domain}))
 
-    assert "global.clusterDomain must not be empty" in err.value.stderr.decode()
+    assert [name for name, text in rendered.items() if re.search(r'\.svc\.[.:"]|%!s', text)] == []
+    assert "svc.cluster.local" in rendered["Secret/astronomer-bootstrap"]
 
 
 @pytest.mark.parametrize(
