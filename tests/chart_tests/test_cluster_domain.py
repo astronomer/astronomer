@@ -162,3 +162,23 @@ def test_empty_cluster_domain_is_rejected(cluster_domain):
         render_chart(values={"global": {"clusterDomain": cluster_domain}})
 
     assert "global.clusterDomain must not be empty" in err.value.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    "cluster_domain", ["cluster.local.", ".cluster.local", "cluster..local", "cluster local", "-cluster.local"]
+)
+def test_malformed_cluster_domain_is_rejected(cluster_domain):
+    with pytest.raises(Exception) as err:
+        render_chart(values={"global": {"clusterDomain": cluster_domain}})
+
+    assert "global.clusterDomain must be a DNS domain" in err.value.stderr.decode()
+
+
+@pytest.mark.parametrize("cluster_domain", ["k8s", "corp.example-1.net", "Cluster.Local"])
+def test_valid_cluster_domain_is_accepted(cluster_domain):
+    docs = render_chart(
+        values={"global": {"clusterDomain": cluster_domain}},
+        show_only=["charts/astronomer/templates/houston/houston-configmap.yaml"],
+    )
+
+    assert yaml.safe_load(docs[0]["data"]["production.yaml"])["helm"]["clusterDomain"] == cluster_domain
