@@ -140,6 +140,7 @@ def test_monitoring_ingresses_relay_auth_cookies_and_strip_session_cookies_with_
         snippet = doc["metadata"]["annotations"]["nginx.ingress.kubernetes.io/configuration-snippet"]
         assert f"(?:{STRIPPED_COOKIES}|my-sess\\.cookie)=" in snippet
         assert snippet.count("set $apc_upstream_cookie $1$2;") == 5
+        assert snippet.index("return 400;") > snippet.rindex("set $apc_upstream_cookie $1$2;")
         assert snippet.rstrip().endswith(STRIP_DIRECTIVE)
 
 
@@ -169,3 +170,33 @@ def test_monitoring_ui_cookies_pass_through_without_the_auth_proxy(auth_sidecar)
     assert [
         doc["metadata"]["name"] for doc in docs if "apc_upstream_cookie" in str(doc) or "auth-always-set-cookie" in str(doc)
     ] == []
+
+
+MONITORING_WORKLOADS = [
+    "charts/alertmanager/templates/alertmanager-statefulset.yaml",
+    "charts/grafana/templates/grafana-deployment.yaml",
+    "charts/prometheus/templates/prometheus-statefulset.yaml",
+]
+
+
+def auth_sidecar_config_checksums(global_values):
+    docs = render_chart(values={"global": {"authSidecar": {"enabled": True}, **global_values}}, show_only=MONITORING_WORKLOADS)
+    assert len(docs) == 3
+    return {
+        doc["metadata"]["name"]: (doc["spec"]["template"]["metadata"].get("annotations") or {}).get("checksum/auth-sidecar-config")
+        for doc in docs
+    }
+
+
+def test_monitoring_workloads_roll_when_their_auth_sidecar_config_changes():
+    with_auth_proxy = auth_sidecar_config_checksums({"authProxy": {"enabled": True}})
+    with_cookie_override = auth_sidecar_config_checksums(
+        {"authProxy": {"enabled": True}, "controlPlaneHA": {"cookieName": "my-sess.cookie"}}
+    )
+
+    assert all(with_auth_proxy.values())
+    assert all(with_auth_proxy[name] != with_cookie_override[name] for name in with_auth_proxy)
+
+
+def test_monitoring_workloads_have_no_auth_sidecar_checksum_without_the_auth_proxy():
+    assert set(auth_sidecar_config_checksums({}).values()) == {None}

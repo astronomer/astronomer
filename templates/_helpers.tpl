@@ -270,7 +270,7 @@ astronomer_[A-Za-z0-9_]+_(?:auth|session)
 {{- with (.Values.global.controlPlaneHA | default dict).cookieName }}|{{ regexQuoteMeta . }}{{ end }}
 {{- end -}}
 
-{{- /* Removes one session cookie per pass from the upstream Cookie header; five passes cover both names in both CP-HA host families plus an explicit override. */ -}}
+{{- /* Removes one session cookie per pass from the upstream Cookie header; five passes cover both names in both CP-HA host families plus an explicit override, and a request with more is refused rather than forwarded with one. */ -}}
 {{- define "authProxy.stripSessionCookies" -}}
 set $apc_upstream_cookie $http_cookie;
 {{- range until 5 }}
@@ -278,6 +278,9 @@ if ($apc_upstream_cookie ~ "^(.*?)(?:^|;\s*)(?:{{ include "authProxy.sessionCook
   set $apc_upstream_cookie $1$2;
 }
 {{- end }}
+if ($apc_upstream_cookie ~ "(?:^|;\s*)(?:{{ include "authProxy.sessionCookiePattern" . }})=") {
+  return 400;
+}
 if ($apc_upstream_cookie ~ "^;\s*(.*)$") {
   set $apc_upstream_cookie $1;
 }

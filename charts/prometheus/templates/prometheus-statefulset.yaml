@@ -49,6 +49,9 @@ spec:
         sidecar.istio.io/proxyMemory: "400Mi"
 {{- end }}
         checksum/jwks-secret: {{ include "registry-auth-secret" . | sha256sum }}
+{{- if and .Values.global.authSidecar.enabled (eq (include "authProxy.enabled" .) "true") }}
+        checksum/auth-sidecar-config: {{ include (print $.Template.BasePath "/prometheus-auth-sidecar-configmap.yaml") . | sha256sum }}
+{{- end }}
 {{- if .Values.global.podAnnotations }}
 {{ toYaml .Values.global.podAnnotations | indent 8 }}
 {{- end }}
