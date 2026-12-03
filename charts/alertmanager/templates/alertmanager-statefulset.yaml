@@ -36,7 +36,7 @@ spec:
         {{- include "global.podLabels" . | nindent 8 }}
       annotations:
         checksum/configmap: {{ include (print $.Template.BasePath "/alertmanager-configmap.yaml") . | sha256sum }}
-{{- if and .Values.global.authSidecar.enabled (eq (include "authProxy.enabled" .) "true") }}
+{{- if and .Values.global.authSidecar.enabled .Values.global.authProxy.enabled }}
         checksum/auth-sidecar-config: {{ include (print $.Template.BasePath "/alertmanager-auth-sidecar-configmap.yaml") . | sha256sum }}
 {{- end }}
 {{- if .Values.global.podAnnotations }}

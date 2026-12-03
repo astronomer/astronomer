@@ -109,17 +109,6 @@ def test_monitoring_ingresses_check_auth_through_the_auth_proxy(global_values, e
     assert {doc["metadata"]["annotations"]["nginx.ingress.kubernetes.io/auth-url"] for doc in docs} == {expected_auth_url}
 
 
-def test_data_plane_monitoring_ingress_ignores_the_auth_proxy_flag():
-    docs = render_chart(
-        values={"global": {"authProxy": {"enabled": True}, "plane": {"mode": "data", "domainPrefix": "dp01"}}},
-        show_only=MONITORING_INGRESSES,
-    )
-
-    assert [doc["metadata"]["annotations"]["nginx.ingress.kubernetes.io/auth-url"] for doc in docs] == [
-        "https://houston.example.com/v1/authorization"
-    ]
-
-
 MONITORING_SIDECAR_CONFIGMAPS = [
     "charts/alertmanager/templates/alertmanager-auth-sidecar-configmap.yaml",
     "charts/grafana/templates/grafana-auth-sidecar-configmap.yaml",
@@ -263,29 +252,33 @@ def test_monitoring_uis_render_nothing_new_without_the_auth_proxy(auth_sidecar):
     ] == []
 
 
-@pytest.mark.parametrize("auth_sidecar", [False, True], ids=["ingress", "sidecar"])
-def test_data_plane_prometheus_renders_nothing_new_with_the_auth_proxy_flag(auth_sidecar):
+DATA_PLANE_WITH_AUTH_PROXY = {"authProxy": {"enabled": True}, "plane": {"mode": "data", "domainPrefix": "dp01"}}
+
+
+def test_data_plane_prometheus_ingress_checks_auth_publicly_and_strips_session_cookies():
+    docs = render_chart(values={"global": DATA_PLANE_WITH_AUTH_PROXY}, show_only=MONITORING_INGRESSES)
+
+    assert len(docs) == 1
+    annotations = docs[0]["metadata"]["annotations"]
+    assert annotations["nginx.ingress.kubernetes.io/auth-url"] == "https://houston.example.com/v1/authorization"
+    assert annotations["nginx.ingress.kubernetes.io/auth-always-set-cookie"] == "true"
+    snippet = annotations["nginx.ingress.kubernetes.io/configuration-snippet"]
+    assert strip_cookies_like_nginx(snippet, "a=1; astronomer_example_com_session=S") == "a=1"
+
+
+def test_data_plane_prometheus_sidecar_strips_session_cookies_and_rolls_on_changes():
     docs = render_chart(
-        values={
-            "global": {
-                "authProxy": {"enabled": True},
-                "authSidecar": {"enabled": auth_sidecar},
-                "plane": {"mode": "data", "domainPrefix": "dp01"},
-            }
-        },
+        values={"global": {**DATA_PLANE_WITH_AUTH_PROXY, "authSidecar": {"enabled": True}}},
         show_only=[
-            "charts/prometheus/templates/ingress.yaml",
             "charts/prometheus/templates/prometheus-auth-sidecar-configmap.yaml",
             "charts/prometheus/templates/prometheus-statefulset.yaml",
         ],
     )
 
-    assert docs
-    assert [
-        doc["metadata"]["name"]
-        for doc in docs
-        if any(marker in str(doc) for marker in ["apc_upstream_cookie", "auth-always-set-cookie", "checksum/auth-sidecar-config"])
-    ] == []
+    by_kind = {doc["kind"]: doc for doc in docs}
+    root_location = sidecar_root_location("".join(by_kind["ConfigMap"]["data"].values()))
+    assert strip_cookies_like_nginx(root_location, "a=1; astronomer_example_com_session=S") == "a=1"
+    assert by_kind["StatefulSet"]["spec"]["template"]["metadata"]["annotations"]["checksum/auth-sidecar-config"]
 
 
 @pytest.mark.parametrize(

@@ -30,7 +30,7 @@ spec:
         app: {{ template "grafana.name" . }}
         version: {{ .Chart.Version }}
         {{- include "global.podLabels" . | nindent 8 }}
-{{- $rollOnAuthSidecarConfig := and .Values.global.authSidecar.enabled (eq (include "authProxy.enabled" .) "true") }}
+{{- $rollOnAuthSidecarConfig := and .Values.global.authSidecar.enabled .Values.global.authProxy.enabled }}
 {{- if or .Values.global.podAnnotations .Values.podAnnotations $rollOnAuthSidecarConfig }}
       annotations:
       {{- if $rollOnAuthSidecarConfig }}

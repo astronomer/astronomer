@@ -27,7 +27,7 @@ metadata:
     {{ include "houston.internalauthurl" . | indent 4 }}
     nginx.ingress.kubernetes.io/auth-signin: https://app.{{ include "global.authBaseDomain" . }}/login
     nginx.ingress.kubernetes.io/auth-response-headers: authorization, username, email
-    {{- if eq (include "authProxy.enabled" .) "true" }}
+    {{- if .Values.global.authProxy.enabled }}
     nginx.ingress.kubernetes.io/auth-always-set-cookie: "true"
     nginx.ingress.kubernetes.io/configuration-snippet: |
       {{- include "authProxy.stripSessionCookies" . | nindent 6 }}
