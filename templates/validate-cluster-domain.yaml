@@ -1,0 +1,7 @@
+{{- /*
+Every in-cluster hostname is built as <svc>.<ns>.svc.<clusterDomain>, so a malformed value would
+render unresolvable hosts across the platform. Emits no Kubernetes object.
+*/ -}}
+{{- if not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*$" (include "global.clusterDomain" .)) }}
+{{- fail "global.clusterDomain must be a DNS domain such as cluster.local, with no leading or trailing dot" }}
+{{- end }}
