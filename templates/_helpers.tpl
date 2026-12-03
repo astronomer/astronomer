@@ -267,13 +267,13 @@ houston-auth-proxy
 {{- /* Names follow the proposed astronomer_<base_domain>_session (beside the legacy _auth cookie) and are subject to change until the session cookie contract is final. */ -}}
 {{- define "authProxy.sessionCookiePattern" -}}
 astronomer_[A-Za-z0-9_]+_(?:auth|session)
-{{- with (.Values.global.controlPlaneHA | default dict).cookieName }}|{{ regexQuoteMeta . }}{{ end }}
+{{- with .Values.global.controlPlaneHA.cookieName }}|{{ regexQuoteMeta . }}{{ end }}
 {{- end -}}
 
-{{- /* Removes one session cookie per pass from the upstream Cookie header; five passes cover both names in both CP-HA host families plus an explicit override, and a request with more is refused rather than forwarded with one. */ -}}
+{{- /* nginx has no global replace, so each pass strips one cookie; ten leave room for duplicate scopes and nested installs, and a request with more is refused rather than forwarded. */ -}}
 {{- define "authProxy.stripSessionCookies" -}}
 set $apc_upstream_cookie $http_cookie;
-{{- range until 5 }}
+{{- range until 10 }}
 if ($apc_upstream_cookie ~ "^(.*?)(?:^|;\s*)(?:{{ include "authProxy.sessionCookiePattern" $ }})=[^;]*(.*)$") {
   set $apc_upstream_cookie $1$2;
 }
