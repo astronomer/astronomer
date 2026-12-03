@@ -10,11 +10,11 @@ tolerations: []
 images:
   es:
     repository: quay.io/astronomer/ap-elasticsearch
-    tag: 8.19.25
+    tag: 8.19.26
     pullPolicy: IfNotPresent
   init:
     repository: quay.io/astronomer/ap-base # needs root permissions for sysctl changes
-    tag: 2026.11.23
+    tag: 2026.12.2
     pullPolicy: IfNotPresent
   curator:
     repository: quay.io/astronomer/ap-curator
