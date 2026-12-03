@@ -38,6 +38,9 @@ data:
       location / {
         # Custom headers to proxied server
         proxy_set_header Host {{ template "grafana.url" . }};
+        {{- if eq (include "authProxy.enabled" .) "true" }}
+        {{- include "authProxy.stripSessionCookies" . | nindent 8 }}
+        {{- end }}
         proxy_pass http://astro-grafana;
 {{ .Values.global.authSidecar.default_nginx_settings_location | indent 8 }}
       }

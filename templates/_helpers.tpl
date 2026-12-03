@@ -34,7 +34,9 @@ auth-flow URL regardless of annotation key.
 {{- end -}}
 
 {{ define "houston.internalauthurl" -}}
-{{- if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
+{{- if eq (include "authProxy.enabled" .) "true" }}
+nginx.ingress.kubernetes.io/auth-url: http://{{ include "authProxy.serviceName" . }}.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:{{ include "authProxy.port" . }}/v1/authorization
+{{- else if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
 nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:8871/v1/authorization
 {{- else }}
 nginx.ingress.kubernetes.io/auth-url: https://houston.{{ include "global.authBaseDomain" . }}/v1/authorization
@@ -260,6 +262,26 @@ houston-auth-proxy
 
 {{- define "authProxy.port" -}}
 8872
+{{- end -}}
+
+{{- /* Names follow the proposed astronomer_<base_domain>_session (beside the legacy _auth cookie) and are subject to change until the session cookie contract is final. */ -}}
+{{- define "authProxy.sessionCookiePattern" -}}
+astronomer_[A-Za-z0-9_]+_(?:auth|session)
+{{- with (.Values.global.controlPlaneHA | default dict).cookieName }}|{{ regexQuoteMeta . }}{{ end }}
+{{- end -}}
+
+{{- /* Removes one session cookie per pass from the upstream Cookie header; five passes cover both names in both CP-HA host families plus an explicit override. */ -}}
+{{- define "authProxy.stripSessionCookies" -}}
+set $apc_upstream_cookie $http_cookie;
+{{- range until 5 }}
+if ($apc_upstream_cookie ~ "^(.*?)(?:^|;\s*)(?:{{ include "authProxy.sessionCookiePattern" $ }})=[^;]*(.*)$") {
+  set $apc_upstream_cookie $1$2;
+}
+{{- end }}
+if ($apc_upstream_cookie ~ "^;\s*(.*)$") {
+  set $apc_upstream_cookie $1;
+}
+proxy_set_header Cookie $apc_upstream_cookie;
 {{- end -}}
 
 {{- /*
