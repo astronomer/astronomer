@@ -66,17 +66,17 @@ def parse_args() -> argparse.Namespace:
 def clone_policies(dest: Path) -> Path:
     """Sparse-clone just POLICIES_PATH out of POLICIES_REPO (a private repo) into dest.
 
-    Requires a GITHUB_TOKEN env var with read access to POLICIES_REPO -- CircleCI's
-    `github-repo` context provides this (already used elsewhere in this pipeline for
-    the same kind of private cross-repo access, e.g. bin/release-bom).
+    Requires a GH_TOKEN env var with read access to POLICIES_REPO. In CI this is a
+    short-lived Octo STS token (identity circleci-astronomer-kyverno-scan), fetched by
+    the octo-sts/fetch-token step in this scenario's CircleCI job.
     """
-    token = os.environ.get("GITHUB_TOKEN")
+    token = os.environ.get("GH_TOKEN")
     if not token:
         raise SystemExit(
-            f"ERROR: GITHUB_TOKEN is required to clone the private {POLICIES_REPO} repo "
-            "(CircleCI's github-repo context provides this)."
+            f"ERROR: GH_TOKEN is required to clone the private {POLICIES_REPO} repo "
+            "(CircleCI's octo-sts/fetch-token step provides this)."
         )
-    url = f"https://{token}@github.com/{POLICIES_REPO}.git"
+    url = f"https://x-access-token:{token}@github.com/{POLICIES_REPO}.git"
     subprocess.run(
         ["git", "clone", "--quiet", "--depth=1", "--filter=blob:none", "--sparse", url, str(dest)],
         check=True,
