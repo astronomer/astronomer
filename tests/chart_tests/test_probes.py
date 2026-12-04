@@ -269,7 +269,7 @@ class TestDefaultProbes:
         },
         "grafana_grafana": {"httpGet": {"path": "/api/health", "port": 3000}, "initialDelaySeconds": 10, "periodSeconds": 10},
         "houston-auth-proxy_houston-auth-proxy": {
-            "httpGet": {"path": "/bff/healthz", "port": "http"},
+            "httpGet": {"path": "/bff/readyz", "port": "http"},
             "periodSeconds": 5,
             "timeoutSeconds": 5,
             "failureThreshold": 3,
