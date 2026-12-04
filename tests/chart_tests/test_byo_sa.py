@@ -343,6 +343,7 @@ def test_default_serviceaccount_names(template_name):
             "enabled": True,
             "globalBaseDomain": "example.com",
         }
+        default_serviceaccount_names_overrides["astronomer"] = HA_AUTH_PROXY
     if "charts/laminar/" in template_name:
         default_serviceaccount_names_overrides["global"]["laminar"] = {"enabled": True}
     if "mcp-server" in template_name:
@@ -530,6 +531,8 @@ data_plane_only_template_substrings = (
 
 # Templates gated on Control Plane HA; render them with controlPlaneHA.enabled=True.
 ha_only_template_substrings = ("houston-cp-refresh-job",)
+# get_all_features() turns the auth proxy on, which needs a session key every control plane shares under HA.
+HA_AUTH_PROXY = {"authProxy": {"sessionSecretKeySecretName": "shared-session-key"}}
 
 
 @pytest.mark.parametrize(
@@ -561,7 +564,10 @@ def test_custom_serviceaccount_names(template_name):
         plane_config = {"global": {"plane": {"mode": "data"}}}
         values = always_merger.merge(values, plane_config)
     if any(substring in template_name for substring in ha_only_template_substrings):
-        ha_config = {"global": {"controlPlaneHA": {"enabled": True, "globalBaseDomain": "example.com"}}}
+        ha_config = {
+            "global": {"controlPlaneHA": {"enabled": True, "globalBaseDomain": "example.com"}},
+            "astronomer": HA_AUTH_PROXY,
+        }
         values = always_merger.merge(values, ha_config)
     values = always_merger.merge(values, enable_pgsql_sa)
 
