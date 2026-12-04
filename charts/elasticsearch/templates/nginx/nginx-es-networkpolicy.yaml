@@ -54,6 +54,16 @@ spec:
           - scheduler
         matchLabels:
           tier: airflow
+    - namespaceSelector: {}
+      podSelector:
+        matchExpressions:
+        - key: component
+          operator: In
+          values:
+          - db-migration-job
+          - dag-reserialize-job
+        matchLabels:
+          app: airflow
     {{- end }}
     ports:
     - protocol: TCP

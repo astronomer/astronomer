@@ -359,7 +359,58 @@ class TestElasticSearch:
                     "matchLabels": {"tier": "airflow"},
                 },
             },
+            {
+                "namespaceSelector": {},
+                "podSelector": {
+                    "matchExpressions": [
+                        {
+                            "key": "component",
+                            "operator": "In",
+                            "values": ["db-migration-job", "dag-reserialize-job"],
+                        }
+                    ],
+                    "matchLabels": {"app": "airflow"},
+                },
+            },
         ] == doc["spec"]["ingress"][0]["from"]
+
+    def test_nginx_es_client_network_selector_admits_operator_job_pods(self, kube_version):
+        """The airflow-operator's DB migration and DAG re-serialize job pods can reach Elasticsearch.
+
+        The operator labels those pods `app: airflow` and `component: <job>`. Unlike the
+        Helm-mode and operator component pods they carry no `tier: airflow` label, so the
+        `tier`-based selector never matches them and their sidecar cannot ship logs.
+        """
+        docs = render_chart(
+            kube_version=kube_version,
+            values={"global": {"logging": {"loggingSidecar": {"enabled": True}}}},
+            show_only=[
+                "charts/elasticsearch/templates/nginx/nginx-es-networkpolicy.yaml",
+            ],
+        )
+
+        peers = docs[0]["spec"]["ingress"][0]["from"]
+        job_peers = [peer for peer in peers if "db-migration-job" in str(peer["podSelector"].get("matchExpressions", ""))]
+        assert len(job_peers) == 1
+        selector = job_peers[0]["podSelector"]
+        # Matched on the labels the pods really carry, so no `tier` requirement.
+        assert selector["matchLabels"] == {"app": "airflow"}
+        assert "tier" not in selector["matchLabels"]
+        assert selector["matchExpressions"][0]["values"] == ["db-migration-job", "dag-reserialize-job"]
+        # Narrow: only these two components, not every `app: airflow` pod.
+        assert selector["matchExpressions"][0]["key"] == "component"
+
+    def test_nginx_es_client_network_selector_has_no_job_pods_without_logging_sidecar(self, kube_version):
+        """Without the sidecar nothing ships from the jobs, so the policy does not open for them."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values={},
+            show_only=[
+                "charts/elasticsearch/templates/nginx/nginx-es-networkpolicy.yaml",
+            ],
+        )
+
+        assert "db-migration-job" not in str(docs[0]["spec"]["ingress"])
 
     def test_elastic_nginx_config_pattern_defaults(self, kube_version):
         """Test External Elasticsearch Service Index Pattern Search defaults."""
