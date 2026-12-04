@@ -10,7 +10,6 @@ executors:
 
 orbs:
   slack: circleci/slack@4.10.1
-  # Shared Octo STS commands: https://github.com/astronomer/.github#circleci
   octo-sts: https://raw.githubusercontent.com/astronomer/.github/refs/heads/main/circleci/orbs/octo-sts.yml
 
 parameters:
