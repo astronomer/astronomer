@@ -68,10 +68,15 @@ jobs:
         default: ""
     steps:
       - checkout
+      # bin/release-bom reads GH_TOKEN to look up and install the private
+      # astronomer-bom-generator; a short-lived Octo STS token replaces the github-repo context.
+      - octo-sts/fetch-token:
+          identity: circleci-astronomer-release-bom
       - run:
           name: Run Release BOM Script
           command: |
             bin/release-bom -x << parameters.extra_args >> << parameters.version >>
+      - octo-sts/revoke-token
 
   run_pre_commit:
     docker:
@@ -513,7 +518,6 @@ workflows:
       - release-to-public:
           context:
             - gcp-astronomer-prod
-            - github-repo
           requires:
             - validate-release-images
             - uv-audit
@@ -531,7 +535,6 @@ workflows:
             branches:
               ignore: /.*/
           context:
-            - github-repo
             - gcp-astronomer-prod
       # Signing consumes the BOM that release_bom publishes, so it must run after it.
       - sign-released-image:
@@ -674,9 +677,16 @@ commands:
         type: string
         default: "$NEXT_TAG"
     steps:
+      # astronomer-ci reads GITHUB_TOKEN, so the short-lived Octo STS token is exported
+      # under that name instead of the orb's default GH_TOKEN.
+      - octo-sts/fetch-token:
+          identity: circleci-astronomer-gh-release
+          env_var: GITHUB_TOKEN
       - run:
           name: Create a release on GitHub
           command: |
             set -xe
             pip install astronomer_e2e_test
             astronomer-ci publish-github-release --github-repository "$CIRCLE_PROJECT_REPONAME" --github-organization "$CIRCLE_PROJECT_USERNAME" --commitish "$CIRCLE_SHA1"
+      - octo-sts/revoke-token:
+          env_var: GITHUB_TOKEN
