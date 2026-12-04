@@ -245,6 +245,23 @@ true
 {{- end -}}
 {{- end -}}
 
+{{- /* Here, not in the astronomer subchart, because the monitoring subcharts route their auth checks through the auth proxy too. */ -}}
+{{- define "authProxy.enabled" -}}
+{{- and .Values.global.authProxy.enabled (eq (include "astronomer.controlPlaneEnabled" .) "true") -}}
+{{- end -}}
+
+{{- define "authProxy.name" -}}
+houston-auth-proxy
+{{- end -}}
+
+{{- define "authProxy.serviceName" -}}
+{{ .Release.Name }}-{{ include "authProxy.name" . }}
+{{- end -}}
+
+{{- define "authProxy.port" -}}
+8872
+{{- end -}}
+
 {{- /*
 The namespace KEDA resolves cluster-scoped TriggerAuthentication objects in: its
 KEDA_CLUSTER_OBJECT_NAMESPACE, which defaults to the namespace KEDA runs in.

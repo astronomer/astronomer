@@ -1,0 +1,174 @@
+######################################
+## Astronomer Auth Proxy Deployment ##
+######################################
+{{- /* Never reuse houston_environment, houston_volumes or Houston's ServiceAccount: they carry Houston's JWT signing key, IdP secrets and Secret read access. */}}
+{{- if eq (include "authProxy.enabled" .) "true" }}
+{{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ "component" .Values.authProxy "key" "astronomer.authProxy")) }}
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: {{ include "authProxy.serviceName" . }}
+  labels: {{- include "authProxy.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.authProxy.autoscaling.enabled }}
+  replicas: {{ .Values.authProxy.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "authProxy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "authProxy.selectorLabels" . | nindent 8 }}
+        app: {{ include "authProxy.name" . }}
+        version: {{ .Chart.Version }}
+        plane: {{ .Values.global.plane.mode }}
+        {{- include "global.podLabels" . | nindent 8 }}
+      annotations:
+        checksum/auth-proxy-config: {{ include (print $.Template.BasePath "/houston/auth-proxy/auth-proxy-configmap.yaml") . | sha256sum }}
+        checksum/houston-backend-secret: {{ include (print $.Template.BasePath "/houston/api/houston-backend-secret.yaml") . | sha256sum }}
+        {{- if .Values.global.podAnnotations }}
+        {{- toYaml .Values.global.podAnnotations | nindent 8 }}
+        {{- end }}
+    spec:
+      nodeSelector: {{- toYaml (default .Values.global.platformNodePool.nodeSelector .Values.nodeSelector) | nindent 8 }}
+      affinity: {{- toYaml (default .Values.global.platformNodePool.affinity .Values.affinity) | nindent 8 }}
+      tolerations: {{- toYaml (default .Values.global.platformNodePool.tolerations .Values.tolerations) | nindent 8 }}
+      restartPolicy: Always
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext: {{- include "platform.podSecurityContext" (list $ (include "astronomer.secretsFromFiles.podSecurityContextOverride" (dict "ctx" $ "component" .Values.authProxy "key" "astronomer.authProxy") | fromYaml)) | nindent 8 }}
+      {{- include "astronomer.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+        - name: etc-ssl-certs-copier
+          command:
+            - sh
+            - -c
+            - |
+              if [ -d /etc/ssl/certs ]; then
+                cp -r /etc/ssl/certs/* /etc/ssl/certs_copy/
+              else
+                echo "No /etc/ssl/certs directory found, skipping copy."
+              fi
+          volumeMounts:
+            - name: etc-ssl-certs
+              mountPath: /etc/ssl/certs_copy
+          image: {{ template "houston.image" . }}
+          imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+          securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 12 }}
+          resources: {{- toYaml .Values.authProxy.resources | nindent 12 }}
+        {{- if $secretsFromFiles }}
+        {{- include "astronomer.waitForSecretFile" (dict "ctx" $ "image" (include "houston.image" $) "pullPolicy" .Values.images.houston.pullPolicy "resources" .Values.authProxy.resources "volume" "auth-proxy-secrets" "path" "/etc/astronomer/secrets/DATABASE_URL") | nindent 8 }}
+        {{- else }}
+        {{- /* Unlike Houston, the proxy has no bootstrapper of its own; failing here lets the kubelet retry with fresh env until Houston's has run. */}}
+        - name: wait-for-bootstrap
+          image: {{ template "houston.image" . }}
+          imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+          securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 12 }}
+          resources: {{- toYaml .Values.authProxy.resources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ "$DATABASE_URL" = "{{ include "astronomer.secretSentinel" . }}" ]; then
+                echo "waiting for the bootstrapper to populate DATABASE_URL" >&2
+                exit 1
+              fi
+          env: {{- include "authProxy.databaseUrlEnv" . | nindent 12 }}
+        {{- end }}
+      containers:
+        - name: {{ include "authProxy.name" . }}
+          image: {{ template "houston.image" . }}
+          imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+          securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 12 }}
+          command: ["/bin/sh", "-c", "update-ca-certificates; exec node dist/bff/index.js"]
+          ports:
+            - name: http
+              containerPort: {{ include "authProxy.port" . }}
+              protocol: TCP
+          resources: {{- toYaml .Values.authProxy.resources | nindent 12 }}
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PRISMA_CONNECTION_LIMIT
+              value: {{ .Values.authProxy.prismaConnectionLimit | quote }}
+            {{- if $secretsFromFiles }}
+            - name: HOUSTON_SECRETS_FROM_FILES
+              value: "true"
+            - name: DATABASE_URL_FILE
+              value: /etc/astronomer/secrets/DATABASE_URL
+            {{- else }}
+            {{- include "authProxy.databaseUrlEnv" . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: etc-ssl-certs
+              mountPath: /etc/ssl/certs
+            - name: tmp
+              mountPath: /tmp
+            - name: tmp
+              mountPath: /houston/node_modules/.cache
+            - name: auth-proxy-config
+              mountPath: /houston/config/production.yaml
+              subPath: production.yaml
+            - name: auth-proxy-config
+              mountPath: /houston/config/local-production.yaml
+              subPath: local-production.yaml
+            {{- if $secretsFromFiles }}
+            - name: auth-proxy-secrets
+              mountPath: /etc/astronomer/secrets
+              readOnly: true
+            {{- end }}
+            {{- include "custom_ca_volume_mounts" . | indent 12 }}
+          {{- if .Values.authProxy.startupProbe }}
+          startupProbe: {{- tpl (toYaml .Values.authProxy.startupProbe) $ | nindent 12 }}
+          {{- else }}
+          startupProbe:
+            httpGet:
+              path: /bff/healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          {{- end }}
+          {{- if .Values.authProxy.livenessProbe }}
+          livenessProbe: {{- tpl (toYaml .Values.authProxy.livenessProbe) $ | nindent 12 }}
+          {{- else }}
+          livenessProbe:
+            httpGet:
+              path: /bff/healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          {{- end }}
+          {{- if .Values.authProxy.readinessProbe }}
+          readinessProbe: {{- tpl (toYaml .Values.authProxy.readinessProbe) $ | nindent 12 }}
+          {{- else }}
+          {{- /* Only readiness checks the database, so an outage takes pods out of the Service instead of restarting them. */}}
+          readinessProbe:
+            httpGet:
+              path: /bff/readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          {{- end }}
+      volumes:
+        - name: etc-ssl-certs
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: auth-proxy-config
+          configMap:
+            name: {{ include "authProxy.serviceName" . }}-config
+        {{- if $secretsFromFiles }}
+        - name: auth-proxy-secrets
+          projected:
+            {{- include "astronomer.secretsFromFiles.defaultMode" . | nindent 12 }}
+            sources:
+              - secret:
+                  name: {{ template "houston.backendSecret" . }}
+                  items:
+                    - key: connection
+                      path: DATABASE_URL
+        {{- end }}
+        {{- include "custom_ca_volumes" . | indent 8 }}
+{{- end }}

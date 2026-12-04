@@ -24,24 +24,7 @@ spec:
   - Ingress
   ingress:
   - from:
-    {{- if .Values.global.authSidecar.enabled }}
-    - namespaceSelector:
-        matchLabels:
-          network.openshift.io/policy-group: ingress
-    {{- if .Values.global.authSidecar.ingressAllowedNamespaces }}
-    - namespaceSelector:
-        matchExpressions:
-        - key: kubernetes.io/metadata.name
-          operator: In
-          values: {{ .Values.global.authSidecar.ingressAllowedNamespaces | toJson }}
-    {{- end }}
-    {{- else }}
-    - podSelector:
-        matchLabels:
-          tier: nginx
-          component: cp-ingress-controller
-          release: {{ .Release.Name }}
-    {{- end }}
+    {{- include "astronomer.ingressControllerPeers" . | nindent 4 }}
     - podSelector:
         matchLabels:
           tier: astronomer
@@ -78,6 +61,10 @@ spec:
           tier: astronomer
           component: {{ template "mcpServer.name" . }}
           release: {{ .Release.Name }}
+    {{- end }}
+    {{- if eq (include "authProxy.enabled" .) "true" }}
+    - podSelector:
+        matchLabels: {{- include "authProxy.selectorLabels" . | nindent 10 }}
     {{- end }}
     {{- if .Values.global.customLogging.enabled }}
     - podSelector:

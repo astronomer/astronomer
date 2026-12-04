@@ -1,0 +1,24 @@
+#################################################
+## Astronomer Auth Proxy HorizontalPodAutoscaler
+#################################################
+{{- if and (eq (include "authProxy.enabled" .) "true") .Values.authProxy.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "authProxy.serviceName" . }}
+  labels: {{- include "authProxy.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "authProxy.serviceName" . }}
+  minReplicas: {{ .Values.authProxy.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.authProxy.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.authProxy.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

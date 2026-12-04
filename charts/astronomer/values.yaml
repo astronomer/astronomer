@@ -586,6 +586,57 @@ houston:
     livenessProbe: {}
     startupProbe: {}
 
+# -- The auth proxy (BFF), turned on by global.authProxy.enabled. Gets only its own config and the
+# database connection, never Houston's config file, JWT signing key or IdP secrets.
+authProxy:
+  # -- Number of replicas while autoscaling is off
+  # @default -- 2
+  replicas: 2
+
+  # -- The most database connections each pod keeps open; every replica has its own pool.
+  # @default -- 5
+  prismaConnectionLimit: 5
+
+  # -- Read secrets from files under /etc/astronomer/secrets instead of environment variables.
+  # @default -- inherits global.secretsFromFiles.enabled
+  secretsFromFiles:
+    enabled: ~
+
+  # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
+  # proxy's and Houston's config so they agree. Unset lifetimes and rotation keep houston-api's defaults.
+  sessions:
+    # -- Seconds each auth proxy replica caches a session, and the cap Houston puts on the Airflow
+    # ingress auth cache; bounds how long a revoked session keeps working. 0 turns caching off.
+    cacheTTL: 10
+
+  # -- Overrides applied over the config the chart generates
+  config: {}
+
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+  # -- Scale the auth proxy on CPU. When on, `replicas` is ignored.
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+  # -- Applies while global.podDisruptionBudgets.enabled is true
+  podDisruptionBudget:
+    maxUnavailable: 1
+
+  # -- Each replaces the chart's httpGet probe whole: /bff/healthz for startup and liveness, and
+  # /bff/readyz, which also checks the database, for readiness
+  startupProbe: {}
+  livenessProbe: {}
+  readinessProbe: {}
+
 # -- DP-Link configuration for data plane linking
 dpLink:
   # -- Load dp-link's secrets from files mounted at /etc/astronomer/secrets instead of
