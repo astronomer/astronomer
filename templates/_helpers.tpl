@@ -412,7 +412,8 @@ src/lib/secrets-from-files/index.ts, mirrored here because the two repositories
 cannot read each other at build time. houston, navigator and dp-link all run
 that loader. Keep this list and HOUSTON_MANAGED_SECRET_ENV_VARS in
 tests/chart_tests/test_secrets_from_files.py identical to the loader's; a drift
-test compares the two.
+test compares the two. The AUTH_PROXY_* names are ahead of houston-api, which adds
+them with the auth proxy.
 
 The loader also manages every name in HOUSTON_SECRETS_FROM_FILES_EXTRA, which the
 chart builds per component: see houston.secretsFromFiles.extraNames.
@@ -442,6 +443,9 @@ Renders a JSON list; read it with fromJsonArray.
   "EMAIL__SMTP__AUTH__USER"
   "EMAIL__SMTP__AUTH__PASS"
   "APOLLO_KEY"
+  "AUTH_PROXY_TOKEN"
+  "AUTH_PROXY_PREVIOUS_TOKEN"
+  "AUTH_PROXY_SESSION_SECRET_KEY"
   | toJson -}}
 {{- end }}
 

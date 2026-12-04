@@ -586,8 +586,9 @@ houston:
     livenessProbe: {}
     startupProbe: {}
 
-# -- The auth proxy (BFF), turned on by global.authProxy.enabled. Gets only its own config and the
-# database connection, never Houston's config file, JWT signing key or IdP secrets.
+# -- The auth proxy (BFF), turned on by global.authProxy.enabled. Gets only its own config, the
+# database connection, the session key and the proof secret, never Houston's config file, JWT
+# signing key or IdP secrets.
 authProxy:
   # -- Number of replicas while autoscaling is off
   # @default -- 2
@@ -601,6 +602,20 @@ authProxy:
   # @default -- inherits global.secretsFromFiles.enabled
   secretsFromFiles:
     enabled: ~
+
+  # -- Existing Secret holding the key that encrypts stored sessions, under `key`: base64 of 32
+  # random bytes. Unset, the chart generates one and keeps it across `helm upgrade`. Required with
+  # global.controlPlaneHA, where every control plane must share it, and for GitOps renderers such as
+  # ArgoCD, which can't read existing Secrets and would generate a new key, logging everyone out, on
+  # every sync. Changing it logs everyone out.
+  sessionSecretKeySecretName: ~
+
+  # -- Existing Secret holding the value Houston uses to recognise the auth proxy, under `token`.
+  # Unset, the chart generates one and keeps it across `helm upgrade`; set it for GitOps renderers,
+  # as above. To rotate without failed requests: (1) set `previousToken` to the new value and
+  # restart Houston; (2) swap them, `token` new and `previousToken` old, and restart the auth proxy;
+  # (3) remove `previousToken` and restart Houston. Works on the generated Secret too.
+  proofSecretName: ~
 
   # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
   # proxy's and Houston's config so they agree. Unset lifetimes and rotation keep houston-api's defaults.

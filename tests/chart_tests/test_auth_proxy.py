@@ -22,6 +22,8 @@ HOUSTON_PDB = "charts/astronomer/templates/houston/api/houston-pod-disruption-bu
 HOUSTON_NETWORKPOLICY = "charts/astronomer/templates/houston/api/houston-networkpolicy.yaml"
 
 NAME = "release-name-houston-auth-proxy"
+PROOF_SECRET = f"{NAME}-proof"
+SHARED_SESSION_KEY = "shared-session-key"
 ENABLED = {"global": {"authProxy": {"enabled": True}}}
 
 AUTH_PROXY_PEER = {
@@ -37,6 +39,8 @@ EVERY_AUTH_PROXY_SETTING = {
     "config": {"foo": "bar"},
     "autoscaling": {"enabled": True},
     "podDisruptionBudget": {"maxUnavailable": 2},
+    "sessionSecretKeySecretName": "my-session-key",
+    "proofSecretName": "my-proof",
 }
 
 # Houston-only inputs that must never reach the auth proxy pod.
@@ -53,6 +57,7 @@ HOUSTON_ONLY_INPUTS = {
         "privateCaCerts": ["private-ca"],
     },
     "astronomer": {
+        "authProxy": {"sessionSecretKeySecretName": SHARED_SESSION_KEY},
         "houston": {
             "env": [{"name": "HOUSTON_ONLY", "value": "x"}],
             "secret": [{"envName": "AUTH__OPENID_CONNECT__OKTA__CLIENT_SECRET", "secretName": "okta-secret", "secretKey": "value"}],
@@ -165,7 +170,10 @@ def test_pdb_and_networkpolicy_follow_their_global_switches(global_switch, templ
 def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     values = {
         **HOUSTON_ONLY_INPUTS,
-        "astronomer": {**HOUSTON_ONLY_INPUTS["astronomer"], "authProxy": {"secretsFromFiles": {"enabled": secrets_from_files}}},
+        "astronomer": {
+            **HOUSTON_ONLY_INPUTS["astronomer"],
+            "authProxy": {**HOUSTON_ONLY_INPUTS["astronomer"]["authProxy"], "secretsFromFiles": {"enabled": secrets_from_files}},
+        },
     }
     docs = render_chart(values=values, show_only=[DEPLOYMENT])
 
@@ -174,9 +182,10 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     container = get_containers_by_name(docs[0])["houston-auth-proxy"]
     env = get_env_vars_dict(container["env"])
 
-    database_env = {"HOUSTON_SECRETS_FROM_FILES", "DATABASE_URL_FILE"} if secrets_from_files else {"DATABASE_URL"}
-    assert set(env) == {"NODE_ENV", "PRISMA_CONNECTION_LIMIT", *database_env}
-    assert pod_secret_names(pod_spec) == {"release-name-houston-backend", "private-ca"}
+    secret_names = ["DATABASE_URL", "AUTH_PROXY_TOKEN", "AUTH_PROXY_SESSION_SECRET_KEY"]
+    secret_env = {"HOUSTON_SECRETS_FROM_FILES", *(f"{n}_FILE" for n in secret_names)} if secrets_from_files else set(secret_names)
+    assert set(env) == {"NODE_ENV", "PRISMA_CONNECTION_LIMIT", *secret_env}
+    assert pod_secret_names(pod_spec) == {"release-name-houston-backend", "private-ca", PROOF_SECRET, SHARED_SESSION_KEY}
     assert {v["configMap"]["name"] for v in pod_spec["volumes"] if "configMap" in v} == {f"{NAME}-config"}
     assert {v["name"] for v in pod_spec["volumes"]} == {
         "etc-ssl-certs",
@@ -197,9 +206,9 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     }
     if secrets_from_files:
         secret_volume = next(v for v in pod_spec["volumes"] if v["name"] == "auth-proxy-secrets")
-        assert [item["path"] for source in secret_volume["projected"]["sources"] for item in source["secret"]["items"]] == [
-            "DATABASE_URL"
-        ]
+        assert [
+            item["path"] for source in secret_volume["projected"]["sources"] for item in source["secret"]["items"]
+        ] == secret_names
     assert pod_spec["serviceAccountName"] == "default"
     assert pod_spec["automountServiceAccountToken"] is False
 
@@ -314,7 +323,11 @@ def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins(sess
                 "controlPlaneHA": {"enabled": True, "globalBaseDomain": "astro.example.com", "cookieName": "cp1_auth"},
             },
             "astronomer": {
-                "authProxy": {"sessions": sessions, "config": {"auth": {"sessions": {"cacheTTL": 1}}}},
+                "authProxy": {
+                    "sessions": sessions,
+                    "config": {"auth": {"sessions": {"cacheTTL": 1}}},
+                    "sessionSecretKeySecretName": SHARED_SESSION_KEY,
+                },
                 "houston": {"config": {"cors": {"allowedOrigins": ["https://extra.example.com"]}}},
             },
         },
