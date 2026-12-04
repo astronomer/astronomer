@@ -28,9 +28,9 @@ def discover_scenarios() -> list[dict]:
       (bin/install-kyverno-scan.py) right after this scenario's cluster/platform chart
       come up but before its own tests run, then report the policy violations it
       recorded (bin/report-kyverno-scan.py) after those tests pass, without failing
-      the build. Needs a GH_TOKEN with read access to the private
-      astronomer/apc-terraform-modules repo, so this also fetches a short-lived Octo STS
-      token (identity circleci-astronomer-kyverno-scan) in just this scenario's job.
+      the build. Needs a GITHUB_TOKEN with read access to the private
+      astronomer/apc-terraform-modules repo, so this also adds the `github-repo`
+      CircleCI context to just this scenario's job.
     - `quay_login: true` to run `docker login quay.io` in this scenario's job before
       run-scenario.py, adding the `quay.io` CircleCI context (QUAY_USERNAME /
       QUAY_PASSWORD) to just that job. For a scenario that sideloads an image from a
