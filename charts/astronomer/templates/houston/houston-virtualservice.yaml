@@ -34,18 +34,12 @@ spec:
           percentage:
             value: 100
       route:
-        - destination:
-            host: {{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
-            port:
-              number: {{ .Values.ports.houstonHTTP }}
+        - {{ include "houston.virtualServiceDestination" . | indent 10 | trim }}
     - match:
         - uri:
             prefix: /
       route:
-        - destination:
-            host: {{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
-            port:
-              number: {{ .Values.ports.houstonHTTP }}
+        - {{ include "houston.virtualServiceDestination" . | indent 10 | trim }}
 {{- end }}
 {{- end }}
 {{- end }}
