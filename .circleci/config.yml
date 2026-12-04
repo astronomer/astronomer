@@ -10,8 +10,6 @@ executors:
 
 orbs:
   slack: circleci/slack@4.10.1
-  # Shared Octo STS commands: https://github.com/astronomer/.github#circleci
-  octo-sts: https://raw.githubusercontent.com/astronomer/.github/refs/heads/main/circleci/orbs/octo-sts.yml
 
 parameters:
   qa-release:
@@ -427,8 +425,6 @@ jobs:
       - run:
           name: Create venv
           command: uv venv -p 3.13 --seed && uv sync
-      - octo-sts/fetch-token:
-          identity: circleci-astronomer-kyverno-scan
       - run:
           name: "Scenario: auth-sidecar"
           command: |
@@ -449,7 +445,6 @@ jobs:
             # testinfra's kubectl:// backend) that shells out to kubectl from within pytest.
             export PATH="${HOME}/.local/share/astronomer-software/bin:${PATH}"
             uv run pytest -sv --junitxml=test-results/junit.xml "tests/functional/scenarios/auth-sidecar"
-      - octo-sts/revoke-token
       - store_test_results:
           path: test-results
       - run:
@@ -644,8 +639,6 @@ jobs:
       - run:
           name: Login to quay.io
           command: echo "$QUAY_PASSWORD" | docker login --username "$QUAY_USERNAME" --password-stdin quay.io
-      - octo-sts/fetch-token:
-          identity: circleci-astronomer-kyverno-scan
       - run:
           name: "Scenario: laminar"
           command: |
@@ -666,7 +659,6 @@ jobs:
             # testinfra's kubectl:// backend) that shells out to kubectl from within pytest.
             export PATH="${HOME}/.local/share/astronomer-software/bin:${PATH}"
             uv run pytest -sv --junitxml=test-results/junit.xml "tests/functional/scenarios/laminar"
-      - octo-sts/revoke-token
       - store_test_results:
           path: test-results
       - run:
@@ -828,6 +820,8 @@ workflows:
           name: scenario-auth-sidecar-auto
           requires:
             - build-artifact
+          context:
+            - github-repo
           filters:
             branches:
               only:
@@ -847,6 +841,8 @@ workflows:
       - scenario-auth-sidecar:
           requires:
             - approve-auth-sidecar
+          context:
+            - github-repo
           filters:
             branches:
               ignore:
@@ -1027,6 +1023,7 @@ workflows:
           requires:
             - build-artifact
           context:
+            - github-repo
             - quay.io
           filters:
             branches:
@@ -1048,6 +1045,7 @@ workflows:
           requires:
             - approve-laminar
           context:
+            - github-repo
             - quay.io
           filters:
             branches:
