@@ -142,9 +142,10 @@ spec:
           {{- if .Values.authProxy.readinessProbe }}
           readinessProbe: {{- tpl (toYaml .Values.authProxy.readinessProbe) $ | nindent 12 }}
           {{- else }}
+          {{- /* Only readiness checks the database, so an outage takes pods out of the Service instead of restarting them. */}}
           readinessProbe:
             httpGet:
-              path: /bff/healthz
+              path: /bff/readyz
               port: http
             periodSeconds: 5
             timeoutSeconds: 5
