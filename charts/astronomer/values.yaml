@@ -646,7 +646,8 @@ authProxy:
   podDisruptionBudget:
     maxUnavailable: 1
 
-  # -- Each replaces the chart's httpGet probe on /bff/healthz whole
+  # -- Each replaces the chart's httpGet probe whole: /bff/healthz for startup and liveness, and
+  # /bff/readyz, which also checks the database, for readiness
   startupProbe: {}
   livenessProbe: {}
   readinessProbe: {}
