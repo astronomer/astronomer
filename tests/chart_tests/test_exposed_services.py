@@ -26,6 +26,7 @@ RELEASE_PREFIX = "release-name-"
 
 SELF_AUTHENTICATING = {
     "houston": "Houston API: application-level auth on every route",
+    "houston-auth-proxy": "auth proxy in front of Houston: swaps the session for Houston's JWT, and Houston still authenticates every route",
     "astro-ui": "static UI; every API call it makes is authenticated by Houston",
     "registry": "docker registry: token auth issued by Houston",
     "commander": "gRPC/metadata from the control plane. NOT VERIFIED: owners to confirm mTLS/JWT",

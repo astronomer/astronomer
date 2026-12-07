@@ -57,10 +57,7 @@ spec:
         - path: /
           pathType: Prefix
           backend:
-            service:
-              name: {{ .Release.Name }}-houston
-              port:
-                name: houston-http
+            {{- include "houston.ingressBackend" . | nindent 12 }}
   {{- if .Values.global.controlPlaneHA.enabled }}
   - host: houston.{{ .Values.global.controlPlaneHA.globalBaseDomain }}
     http:
@@ -68,10 +65,7 @@ spec:
         - path: /
           pathType: Prefix
           backend:
-            service:
-              name: {{ .Release.Name }}-houston
-              port:
-                name: houston-http
+            {{- include "houston.ingressBackend" . | nindent 12 }}
   {{- end }}
 {{- end }}
 {{- end }}

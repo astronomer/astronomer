@@ -1422,6 +1422,33 @@ repo-root template has no access to that and would otherwise render an unnoticed
 nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:{{ .Values.ports.houstonHTTP }}/v1/authorization/agent
 {{- end }}
 
+{{- /* Houston's public hosts go through the auth proxy when it's on, so no edge route reaches Houston directly. */ -}}
+{{- define "houston.ingressBackend" -}}
+service:
+{{- if eq (include "authProxy.enabled" .) "true" }}
+  name: {{ include "authProxy.serviceName" . }}
+  port:
+    name: http
+{{- else }}
+  name: {{ .Release.Name }}-houston
+  port:
+    name: houston-http
+{{- end }}
+{{- end -}}
+
+{{- define "houston.virtualServiceDestination" -}}
+destination:
+{{- if eq (include "authProxy.enabled" .) "true" }}
+  host: {{ include "authProxy.serviceName" . }}.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
+  port:
+    number: {{ include "authProxy.port" . }}
+{{- else }}
+  host: {{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
+  port:
+    number: {{ .Values.ports.houstonHTTP }}
+{{- end }}
+{{- end -}}
+
 {{/* Hostname, following grafana.url's convention (charts/grafana/templates/_helpers.yaml)
 of a hardcoded component prefix on global.baseDomain, not the fullname template. */}}
 {{ define "mcpServer.url" -}}
