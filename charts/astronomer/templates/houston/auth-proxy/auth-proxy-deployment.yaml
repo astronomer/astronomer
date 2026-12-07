@@ -4,6 +4,7 @@
 {{- /* Never reuse houston_environment, houston_volumes or Houston's ServiceAccount: they carry Houston's JWT signing key, IdP secrets and Secret read access. */}}
 {{- if eq (include "authProxy.enabled" .) "true" }}
 {{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ "component" .Values.authProxy "key" "astronomer.authProxy")) }}
+{{- $sessionKeyEnv := include "authProxy.sessionKeyEnvName" . }}
 kind: Deployment
 apiVersion: apps/v1
 metadata:
@@ -96,8 +97,22 @@ spec:
               value: "true"
             - name: DATABASE_URL_FILE
               value: /etc/astronomer/secrets/DATABASE_URL
+            - name: AUTH_PROXY_TOKEN_FILE
+              value: /etc/astronomer/secrets/AUTH_PROXY_TOKEN
+            - name: {{ $sessionKeyEnv }}_FILE
+              value: /etc/astronomer/secrets/{{ $sessionKeyEnv }}
             {{- else }}
             {{- include "authProxy.databaseUrlEnv" . | nindent 12 }}
+            - name: AUTH_PROXY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "authProxy.proofSecretName" . }}
+                  key: token
+            - name: {{ $sessionKeyEnv }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "authProxy.sessionKeySecretName" . }}
+                  key: key
             {{- end }}
           volumeMounts:
             - name: etc-ssl-certs
@@ -169,6 +184,16 @@ spec:
                   items:
                     - key: connection
                       path: DATABASE_URL
+              - secret:
+                  name: {{ include "authProxy.proofSecretName" . }}
+                  items:
+                    - key: token
+                      path: AUTH_PROXY_TOKEN
+              - secret:
+                  name: {{ include "authProxy.sessionKeySecretName" . }}
+                  items:
+                    - key: key
+                      path: {{ $sessionKeyEnv }}
         {{- end }}
         {{- include "custom_ca_volumes" . | indent 8 }}
 {{- end }}

@@ -10,6 +10,8 @@ AUTH_PROXY_SERVICE = "charts/astronomer/templates/houston/auth-proxy/auth-proxy-
 HOUSTON = ("release-name-houston", "houston-http", 8871)
 AUTH_PROXY = ("release-name-houston-auth-proxy", "http", 8872)
 CP_HA = {"enabled": True, "globalBaseDomain": "global.example.com"}
+# CP-HA with the auth proxy on needs a session key every control plane shares.
+SHARED_SESSION_KEY = {"authProxy": {"sessionSecretKeySecretName": "shared-session-key"}}
 ISTIO_GATEWAY = {"istio": {"gateway": {"enabled": True, "name": "istio-system/gw"}}, "authSidecar": {"enabled": True}}
 INGRESS_MODES = {
     "nginx": {},
@@ -40,7 +42,7 @@ def test_houston_ingress_sends_every_host_to_the_auth_proxy_only_when_it_is_on(a
         "controlPlaneHA": CP_HA if cp_ha else {},
         **INGRESS_MODES[ingress_mode],
     }
-    docs = render_chart(values={"global": global_values}, show_only=[HOUSTON_INGRESS])
+    docs = render_chart(values={"global": global_values, "astronomer": SHARED_SESSION_KEY}, show_only=[HOUSTON_INGRESS])
 
     name, port_name, _ = AUTH_PROXY if auth_proxy else HOUSTON
     hosts = ["houston.example.com", "houston.global.example.com"] if cp_ha else ["houston.example.com"]
@@ -59,7 +61,7 @@ def test_houston_virtualservice_sends_every_route_to_the_auth_proxy_only_when_it
     }
     if cluster_domain:
         global_values["clusterDomain"] = cluster_domain
-    docs = render_chart(values={"global": global_values}, show_only=[HOUSTON_VS])
+    docs = render_chart(values={"global": global_values, "astronomer": SHARED_SESSION_KEY}, show_only=[HOUSTON_VS])
 
     name, _, port = AUTH_PROXY if auth_proxy else HOUSTON
     expected = {"host": f"{name}.default.svc.{cluster_domain or 'cluster.local'}", "port": {"number": port}}
@@ -100,7 +102,8 @@ def test_no_public_route_reaches_houston_directly_with_the_auth_proxy_on(plane_m
                 "plane": {"mode": plane_mode},
                 "controlPlaneHA": CP_HA if plane_mode == "control" else {},
                 **INGRESS_MODES[ingress_mode],
-            }
+            },
+            "astronomer": SHARED_SESSION_KEY,
         }
     )
 
