@@ -515,6 +515,8 @@ custom_service_account_names = {
 templates_without_custom_service_account = {
     # The namespace labeller job always uses "<release>-labeller"; it is not a BYO-SA component.
     "charts/astronomer/templates/add-labels-to-namespace.yaml",
+    # The auth proxy needs no Kubernetes API access, so it always runs as "default" with no token.
+    "charts/astronomer/templates/houston/auth-proxy/auth-proxy-deployment.yaml",
 }
 
 # Templates that only render in the data plane; render them with plane.mode=data.

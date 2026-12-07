@@ -35,6 +35,12 @@ global:
   clusterLocalServiceAuth:
     token: ""
 
+  # -- Deploy the auth proxy (BFF), which swaps Houston JWTs for opaque, revocable sessions.
+  # Deploys it only: Houston's ingress still routes to Houston. Control plane only; tune under astronomer.authProxy.
+  # @default -- false
+  authProxy:
+    enabled: false
+
   # Control Plane High Availability: run multiple active CPs serving traffic concurrently within a region.
   # Default false keeps single-CP installs unchanged (no behavior change).
   controlPlaneHA:

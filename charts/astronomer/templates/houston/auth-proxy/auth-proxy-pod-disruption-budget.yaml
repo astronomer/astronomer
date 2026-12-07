@@ -1,0 +1,14 @@
+##############################################
+## Astronomer Auth Proxy Pod Disruption Budget
+##############################################
+{{- if and .Values.global.podDisruptionBudgets.enabled (eq (include "authProxy.enabled" .) "true") }}
+apiVersion: {{ include "apiVersion.PodDisruptionBudget" . }}
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "authProxy.serviceName" . }}-pdb
+  labels: {{- include "authProxy.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.authProxy.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels: {{- include "authProxy.selectorLabels" . | nindent 6 }}
+{{- end }}

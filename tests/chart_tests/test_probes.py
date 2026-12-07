@@ -11,6 +11,9 @@ include_kind_list = ["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Cr
 # startupProbe on its operator container; exclude it from the cross-cutting guard.
 startup_probe_excluded_components = {"external-secrets"}
 
+# Kubernetes rejects a probe that sets more than one of these.
+PROBE_HANDLERS = {"exec", "httpGet", "tcpSocket", "grpc"}
+
 customize_all_probes = yaml.safe_load(
     ((git_root_dir) / "tests" / "chart_tests" / "test_data" / "enable_all_probes.yaml").read_text()
 )
@@ -31,6 +34,8 @@ class TestCustomProbes:
             assert container["livenessProbe"] != {}
             assert container["readinessProbe"] != {}
             assert container["startupProbe"] != {}
+            for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
+                assert len(PROBE_HANDLERS & container[probe].keys()) == 1, f"{probe} must have exactly one handler"
 
 
 class TestStartupProbes:
@@ -127,6 +132,12 @@ class TestDefaultProbes:
             "periodSeconds": 10,
         },
         "grafana_grafana": {"httpGet": {"path": "/api/health", "port": 3000}, "initialDelaySeconds": 10, "periodSeconds": 10},
+        "houston-auth-proxy_houston-auth-proxy": {
+            "httpGet": {"path": "/bff/healthz", "port": "http"},
+            "periodSeconds": 10,
+            "timeoutSeconds": 5,
+            "failureThreshold": 3,
+        },
         "houston-worker_vector": {
             "httpGet": {"path": "/health", "port": 8686},
             "initialDelaySeconds": 15,
@@ -257,6 +268,12 @@ class TestDefaultProbes:
             "periodSeconds": 10,
         },
         "grafana_grafana": {"httpGet": {"path": "/api/health", "port": 3000}, "initialDelaySeconds": 10, "periodSeconds": 10},
+        "houston-auth-proxy_houston-auth-proxy": {
+            "httpGet": {"path": "/bff/readyz", "port": "http"},
+            "periodSeconds": 5,
+            "timeoutSeconds": 5,
+            "failureThreshold": 3,
+        },
         "houston-worker_vector": {
             "httpGet": {"path": "/health", "port": 8686},
             "initialDelaySeconds": 5,

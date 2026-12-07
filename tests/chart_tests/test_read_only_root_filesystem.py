@@ -97,6 +97,8 @@ class TestHoustonPodManagers:
                     assert {"mountPath": "/houston/node_modules/.cache", "name": "tmp"} not in container["volumeMounts"], (
                         f"{pod_name}/{container['name']} unnecessary mount: /houston/node_modules/.cache"
                     )
+                case "wait-for-bootstrap":
+                    assert "volumeMounts" not in container, f"{pod_name}/{container['name']} only reads its env"
                 case "vector":
                     # Not a Houston Node.js process - no node_modules cache or Houston TLS
                     # trust store to write, just the generic RORFS scratch space.
