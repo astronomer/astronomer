@@ -207,7 +207,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0" },
     { name = "deepmerge", specifier = ">=2.0" },
     { name = "docker", specifier = ">=7.1" },
-    { name = "filelock", specifier = ">=4.2" },
+    { name = "filelock", specifier = ">=4.3" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "jmespath", specifier = ">=1.1" },
     { name = "jsonschema", specifier = ">=4.26" },
