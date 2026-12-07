@@ -30,6 +30,10 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["airflow.apache.org"]
     resources:
+      - airflows
+    verbs: ["patch"]
+  - apiGroups: ["airflow.apache.org"]
+    resources:
       - schedulers/scale
       - statsds/scale
       - triggerers/scale

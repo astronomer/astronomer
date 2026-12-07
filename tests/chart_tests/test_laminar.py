@@ -250,6 +250,22 @@ class TestLaminar:
             {"apiGroups": [""], "resources": ["secrets"], "verbs": ["list", "get", "create", "patch"]}
         ]
 
+    def test_laminar_hypervisor_can_patch_the_airflow_cr(self, kube_version):
+        docs = render_chart(
+            kube_version=kube_version,
+            values=laminar_values(),
+            show_only=["charts/laminar/templates/hypervisor/rbac.yaml"],
+        )
+        cluster_role = get_docs_by_kind_and_name(docs)["clusterrole_laminar_hypervisor_airflows"]
+        patchable = {
+            resource
+            for rule in cluster_role["rules"]
+            if rule["apiGroups"] == ["airflow.apache.org"] and "patch" in rule["verbs"]
+            for resource in rule["resources"]
+        }
+        assert "airflows" in patchable
+        assert not {r for r in patchable if "/" not in r} - {"airflows"}
+
     @pytest.mark.parametrize(
         "template,expected_init_containers",
         [
