@@ -204,6 +204,18 @@ def test_pod_gets_only_its_config_and_the_database(secrets_from_files):
     assert pod_spec["automountServiceAccountToken"] is False
 
 
+def test_only_readiness_depends_on_the_database():
+    """A database outage should take pods out of the Service, not restart them in a loop."""
+    docs = render_chart(values=ENABLED, show_only=[DEPLOYMENT])
+    container = get_containers_by_name(docs[0])["houston-auth-proxy"]
+
+    assert {probe: container[probe]["httpGet"]["path"] for probe in ("startupProbe", "livenessProbe", "readinessProbe")} == {
+        "startupProbe": "/bff/healthz",
+        "livenessProbe": "/bff/healthz",
+        "readinessProbe": "/bff/readyz",
+    }
+
+
 @pytest.mark.parametrize("probe", ["startupProbe", "livenessProbe", "readinessProbe"])
 def test_probe_overrides_replace_the_defaults(probe):
     override = {"exec": {"command": ["/bin/true"]}, "periodSeconds": 7}
