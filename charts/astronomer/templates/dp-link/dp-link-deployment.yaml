@@ -169,10 +169,6 @@ spec:
         {{- include "houston_volumes" . | nindent 8 }}
         {{- include "dp_link_secret_volumes" . | nindent 8 }}
         {{- if not $secretsFromFiles }}
-        {{- /* Mounted only by the wait-for-secret gate. 0444, not the 0440 the
-               secrets-from-files volumes use: this pod gets no fsGroup in env mode,
-               so the non-root gate could not read a group-only file. The dp-link
-               container does not mount it; it gets the same value as an env var. */}}
         - name: dp-link-backend-secret
           secret:
             secretName: {{ template "houston.backendSecret" . }}
