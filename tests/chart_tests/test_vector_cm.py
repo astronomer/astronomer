@@ -128,6 +128,7 @@ class TestVectorConfigmap:
             "dag-server",
             "airflow-downgrade",
             "db-migration-job",
+            "dag-reserialize-job",
             "meta-cleanup",
             "dag-processor",
         ]
