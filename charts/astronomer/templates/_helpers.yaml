@@ -230,6 +230,76 @@ AUTH_PROXY_SESSION_SECRET_KEY
         path: AUTH_PROXY_PREVIOUS_TOKEN
 {{- end -}}
 
+{{- /* "true" when the value is a whole number, whether it came from a values file or --set. */ -}}
+{{- define "authProxy.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) -}}
+true
+{{- else if kindIs "float64" . -}}
+{{- if eq . (floor .) -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Fails the render on session settings that would stop the auth proxy at startup, with the rules
+houston-api applies in src/bff/sessions/config.js. Each value is taken from the first of these that
+sets it, the order in which the auth proxy layers its config: authProxy.config, authProxy.sessions,
+then houston-api's default. The defaults mirror auth.sessions in houston-api's config/default.yaml;
+keep them in step. Rotation and anything else houston-api doesn't validate yet are left alone.
+*/ -}}
+{{- define "authProxy.validateSessions" -}}
+{{- $defaults := dict "ui" (dict "idle" 1800 "absolute" 43200) "cli" (dict "idle" 28800 "absolute" 43200) "cacheTTL" 10 -}}
+{{- $layers := list
+  (dict "label" "astronomer.authProxy.config.auth.sessions." "values" (dig "auth" "sessions" (dict) (.Values.authProxy.config | default dict)))
+  (dict "label" "astronomer.authProxy.sessions." "values" (.Values.authProxy.sessions | default dict))
+  (dict "label" "houston-api's default " "values" $defaults)
+-}}
+{{- $resolved := dict -}}
+{{- range $key := list "ui.idle" "ui.absolute" "cli.idle" "cli.absolute" "cacheTTL" -}}
+  {{- range $layer := $layers -}}
+    {{- if not (hasKey $resolved $key) -}}
+      {{- $node := $layer.values -}}
+      {{- $found := true -}}
+      {{- range $part := splitList "." $key -}}
+        {{- if and $found (kindIs "map" $node) -}}
+          {{- if hasKey $node $part -}}
+            {{- $node = index $node $part -}}
+          {{- else -}}
+            {{- $found = false -}}
+          {{- end -}}
+        {{- else -}}
+          {{- $found = false -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if $found -}}
+        {{- $_ := set $resolved $key (dict "value" $node "name" (printf "%s%s" $layer.label $key)) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $problems := list -}}
+{{- range $client := list "ui" "cli" -}}
+  {{- $idle := index $resolved (printf "%s.idle" $client) -}}
+  {{- $absolute := index $resolved (printf "%s.absolute" $client) -}}
+  {{- $valid := true -}}
+  {{- range $setting := list $idle $absolute -}}
+    {{- if not (and (include "authProxy.isInteger" $setting.value) (gt (int64 $setting.value) 0)) -}}
+      {{- $problems = append $problems (printf "%s must be a positive integer (seconds)" $setting.name) -}}
+      {{- $valid = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $valid (gt (int64 $idle.value) (int64 $absolute.value)) -}}
+    {{- $problems = append $problems (printf "%s (%d) must not be greater than %s (%d)" $idle.name (int64 $idle.value) $absolute.name (int64 $absolute.value)) -}}
+  {{- end -}}
+{{- end -}}
+{{- $cacheTTL := index $resolved "cacheTTL" -}}
+{{- if not (and (include "authProxy.isInteger" $cacheTTL.value) (ge (int64 $cacheTTL.value) 0)) -}}
+  {{- $problems = append $problems (printf "%s must be an integer of 0 or more (seconds)" $cacheTTL.name) -}}
+{{- end -}}
+{{- if $problems -}}
+  {{- fail (printf "the auth proxy would refuse to start: %s" (join "; " $problems)) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "houston.helmDomainConfig" -}}
 baseDomain: {{ .Values.global.baseDomain }}
 {{- if .Values.global.controlPlaneHA.enabled }}

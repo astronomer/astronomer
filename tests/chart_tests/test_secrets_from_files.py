@@ -70,6 +70,7 @@ ALL_CRONJOBS = {
         "cleanupClusterAudits": {"enabled": True},
         "cleanupDeployRevisions": {"enabled": True},
         "cleanupDeployments": {"enabled": True},
+        "cleanupSessions": {"enabled": True},
         "syncDataplaneClusters": {"enabled": True},
     },
     "navigator": {"enabled": True},
@@ -195,10 +196,10 @@ class TestSecretsFromFilesEnabled:
     def test_every_workload_opts_in_and_mounts_its_secrets(self):
         docs = render_chart(kube_version=newest_supported_kube_version, values=with_secrets_from_files())
 
-        # API, worker, two helm hooks, nine cronjobs, navigator and dp-link. The
+        # API, worker, two helm hooks, ten cronjobs, navigator and dp-link. The
         # CP-HA-only houston-cp-refresh hook is covered by its own test below.
         workloads = list(houston_family_pod_specs(docs))
-        assert len(workloads) >= 15, f"expected the whole houston family, only rendered {len(workloads)}"
+        assert len(workloads) >= 16, f"expected the whole houston family, only rendered {len(workloads)}"
 
         for name, spec in workloads:
             volumes = {v["name"]: v for v in spec.get("volumes") or []}
@@ -1095,7 +1096,7 @@ class TestAwsproxyPreamble:
 
 SENTINEL = "__ASTRONOMER_NOT_BOOTSTRAPPED__"
 
-# The nine houston CronJobs. No bootstrapper runs in their pods, but on a fresh
+# The ten houston CronJobs. No bootstrapper runs in their pods, but on a fresh
 # install one can be scheduled before another pod's houston-bootstrapper has
 # replaced the sentinel in houston-backend, so they are gated too.
 HOUSTON_CRONJOBS = {
@@ -1104,6 +1105,7 @@ HOUSTON_CRONJOBS = {
     "release-name-houston-cleanup-cluster-audits",
     "release-name-houston-cleanup-deploy-revisions",
     "release-name-houston-cleanup-deployments",
+    "release-name-houston-cleanup-sessions",
     "release-name-houston-cleanup-task-usage-data",
     "release-name-houston-populate-daily-task-metrics",
     "release-name-houston-populate-hourly-ta-metrics",
@@ -3875,6 +3877,7 @@ HOUSTON_LOADER_CONTAINERS = {
     ("release-name-houston-cleanup-cluster-audits", "cleanup"),
     ("release-name-houston-cleanup-deploy-revisions", "cleanup"),
     ("release-name-houston-cleanup-deployments", "cleanup"),
+    ("release-name-houston-cleanup-sessions", "cleanup"),
     ("release-name-houston-cleanup-task-usage-data", "cleanup"),
     ("release-name-houston-populate-daily-task-metrics", "populate-daily-task-metrics"),
     ("release-name-houston-populate-hourly-ta-metrics", "populate-daily-task-metrics"),

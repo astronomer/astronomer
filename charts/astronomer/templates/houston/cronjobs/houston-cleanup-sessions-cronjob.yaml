@@ -1,0 +1,120 @@
+###############################################
+## Houston Cleanup Sessions CronJob
+###############################################
+{{- /* Deletes auth proxy (BFF) session rows long past their absolute expiry. The script
+       needs only DATABASE_URL, so this pod never gets the session encryption key: take
+       nothing from the auth-proxy templates. authProxy.enabled includes the control-plane check. */}}
+{{- if and .Values.houston.cleanupSessions.enabled (eq (include "authProxy.enabled" .) "true") }}
+{{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ "component" .Values.houston "key" "astronomer.houston")) }}
+apiVersion: {{ include "apiVersion.batch.cronjob" . }}
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-houston-cleanup-sessions
+  labels:
+    tier: astronomer
+    component: houston-cleanup
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+    release: {{ .Release.Name }}
+    heritage: {{ .Release.Service }}
+    plane: {{ .Values.global.plane.mode }}
+spec:
+  schedule: {{ .Values.houston.cleanupSessions.schedule | quote }}
+  # The cron job does not allow concurrent runs. If it is time for a new job run and the previous job run hasn't finished yet, the cron job skips the new job run
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            tier: astronomer
+            component: houston-cleanup
+            release: {{ .Release.Name }}
+            app: houston-cleanup-sessions
+            version: {{ .Chart.Version }}
+            plane: {{ .Values.global.plane.mode }}
+            {{- include "global.podLabels" . | nindent 12 }}
+          {{- if or .Values.global.podAnnotations .Values.global.istio.enabled }}
+          annotations:
+          {{- if .Values.global.istio.enabled }}
+            sidecar.istio.io/inject: "false"
+          {{- end }}
+          {{- if .Values.global.podAnnotations }}
+{{ toYaml .Values.global.podAnnotations | indent 12 }}
+          {{- end }}
+          {{- end }}
+        spec:
+          securityContext: {{- include "platform.podSecurityContext" (list $ (include "astronomer.secretsFromFiles.podSecurityContextOverride" (dict "ctx" $ "component" .Values.houston "key" "astronomer.houston") | fromYaml)) | nindent 12 }}
+          serviceAccountName: {{ template "houston.bootstrapperServiceAccountName" . }}
+          nodeSelector: {{- toYaml (default .Values.global.platformNodePool.nodeSelector .Values.nodeSelector) | nindent 12 }}
+          affinity: {{- toYaml (default .Values.global.platformNodePool.affinity .Values.affinity) | nindent 12 }}
+          tolerations: {{- toYaml (default .Values.global.platformNodePool.tolerations .Values.tolerations) | nindent 12 }}
+          restartPolicy: Never
+{{- include "astronomer.imagePullSecrets" . | indent 10 }}
+          initContainers:
+            - name: etc-ssl-certs-copier
+              command:
+                - sh
+                - -c
+                - |
+                  if [ -d /etc/ssl/certs ]; then
+                    cp -r /etc/ssl/certs/* /etc/ssl/certs_copy/
+                  else
+                    echo "No /etc/ssl/certs directory found, skipping copy."
+                  fi
+              image: {{ template "houston.image" . }}
+              imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+              securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 16 }}
+              resources: {{- toYaml .Values.houston.resources | nindent 16 }}
+              volumeMounts:
+                - name: etc-ssl-certs
+                  mountPath: /etc/ssl/certs_copy
+{{- if $secretsFromFiles }}
+{{- /* No bootstrapper runs in this pod, but houston-backend can still hold the
+       sentinel when it starts: on a fresh install the schedule can fire before
+       another pod's houston-bootstrapper has replaced it. */}}
+{{- include "astronomer.waitForSecretFile" (dict "ctx" $ "image" (include "houston.image" $) "pullPolicy" .Values.images.houston.pullPolicy "resources" .Values.houston.resources "volume" "houston-secrets" "path" "/etc/astronomer/secrets/DATABASE_URL") | nindent 12 }}
+{{- end }}
+          containers:
+            - name: cleanup
+              image: {{ template "houston.image" . }}
+              imagePullPolicy: {{ .Values.images.houston.pullPolicy }}
+              args: ["yarn", "cleanup-sessions", "--", "--older-than={{ .Values.houston.cleanupSessions.olderThan }}", "--batch-size={{ .Values.houston.cleanupSessions.batchSize }}"]
+              securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 16 }}
+              resources: {{- toYaml .Values.houston.resources | nindent 16 }}
+              volumeMounts:
+                - name: etc-ssl-certs
+                  mountPath: /etc/ssl/certs
+                - name: tmp
+                  mountPath: /tmp
+                - name: tmp
+                  mountPath: /houston/node_modules/.cache
+                {{- include "houston_volume_mounts" . | indent 16 }}
+                {{- include "houston_secret_volume_mounts" . | indent 16 }}
+                {{- include "custom_ca_volume_mounts" . | indent 16 }}
+              env:
+                {{- include "houston_environment" . | indent 16 }}
+              {{- if .Values.houston.cleanupSessions.readinessProbe }}
+              readinessProbe: {{ tpl (toYaml .Values.houston.cleanupSessions.readinessProbe) . | nindent 16 }}
+              {{- end }}
+              {{- if .Values.houston.cleanupSessions.livenessProbe }}
+              livenessProbe: {{ tpl (toYaml .Values.houston.cleanupSessions.livenessProbe) . | nindent 16 }}
+              {{- end }}
+              {{- if .Values.houston.cleanupSessions.startupProbe }}
+              startupProbe: {{ tpl (toYaml .Values.houston.cleanupSessions.startupProbe) . | nindent 16 }}
+              {{- else }}
+              startupProbe:
+                exec:
+                  command: ["true"]
+                failureThreshold: 30
+                periodSeconds: 10
+              {{- end }}
+          volumes:
+            - name: etc-ssl-certs
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
+            {{- include "houston_volumes" . | indent 12 }}
+            {{- include "houston_secret_volumes" . | indent 12 }}
+            {{- include "custom_ca_volumes" . | indent 12 }}
+{{- end }}

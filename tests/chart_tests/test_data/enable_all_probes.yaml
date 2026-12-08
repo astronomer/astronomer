@@ -192,6 +192,19 @@ astronomer:
         exec:
           command:
             - /bin/true
+    cleanupSessions:
+      startupProbe:
+        exec:
+          command:
+          - /bin/true
+      livenessProbe:
+        exec:
+          command:
+          - /bin/true
+      readinessProbe:
+        exec:
+          command:
+          - /bin/true
     cleanupDeployments:
       startupProbe:
         exec:
