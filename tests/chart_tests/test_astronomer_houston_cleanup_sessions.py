@@ -134,6 +134,8 @@ def test_never_gets_the_session_key(secrets_from_files, session_key_secret):
 
     assert len(docs) == 1
     spec = docs[0]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    # The bootstrapper service account can read every Secret, and mounts its token by default.
+    assert spec["automountServiceAccountToken"] is False
     secret_name = session_key_secret or GENERATED_SESSION_KEY_SECRET
     assert secret_name not in secret_names_in_volumes(spec)
     for name, container in get_containers_by_name(docs[0], include_init_containers=True).items():

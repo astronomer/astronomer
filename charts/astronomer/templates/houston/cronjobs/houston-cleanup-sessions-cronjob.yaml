@@ -3,7 +3,9 @@
 ###############################################
 {{- /* Deletes auth proxy (BFF) session rows long past their absolute expiry. The script
        needs only DATABASE_URL, so this pod never gets the session encryption key: take
-       nothing from the auth-proxy templates. authProxy.enabled includes the control-plane check. */}}
+       nothing from the auth-proxy templates, and mount no service account token, since the
+       bootstrapper's can read every Secret in the namespace and the script never calls the
+       Kubernetes API. authProxy.enabled includes the control-plane check. */}}
 {{- if and .Values.houston.cleanupSessions.enabled (eq (include "authProxy.enabled" .) "true") }}
 {{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ "component" .Values.houston "key" "astronomer.houston")) }}
 apiVersion: {{ include "apiVersion.batch.cronjob" . }}
@@ -46,6 +48,7 @@ spec:
         spec:
           securityContext: {{- include "platform.podSecurityContext" (list $ (include "astronomer.secretsFromFiles.podSecurityContextOverride" (dict "ctx" $ "component" .Values.houston "key" "astronomer.houston") | fromYaml)) | nindent 12 }}
           serviceAccountName: {{ template "houston.bootstrapperServiceAccountName" . }}
+          automountServiceAccountToken: false
           nodeSelector: {{- toYaml (default .Values.global.platformNodePool.nodeSelector .Values.nodeSelector) | nindent 12 }}
           affinity: {{- toYaml (default .Values.global.platformNodePool.affinity .Values.affinity) | nindent 12 }}
           tolerations: {{- toYaml (default .Values.global.platformNodePool.tolerations .Values.tolerations) | nindent 12 }}
