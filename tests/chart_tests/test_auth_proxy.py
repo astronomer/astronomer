@@ -438,13 +438,51 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
         ({"ui": {"idle": 120, "absolute": 120}}, None),
         ({"ui": {"idle": 1_000_000, "absolute": 1_000_000}, "cacheTTL": 0}, None),
         ({"ui": {"idle": 50000}}, {"ui": {"absolute": 86400}}),
+        ({"ui": False}, {"ui": {"idle": 900, "absolute": 3600}}),
     ],
-    ids=["idle-equals-default-absolute", "shortest-idle", "large-values-and-no-cache", "override-raises-absolute"],
+    ids=[
+        "idle-equals-default-absolute",
+        "shortest-idle",
+        "large-values-and-no-cache",
+        "override-raises-absolute",
+        "override-replaces-a-non-map",
+    ],
 )
 def test_render_accepts_sessions_the_auth_proxy_accepts(sessions, overrides):
     docs = render_chart(values=session_values(sessions, overrides), show_only=[CONFIGMAP])
 
     assert yaml.safe_load(docs[0]["data"]["production.yaml"])["auth"]["sessions"] == {"cacheTTL": 10, **sessions}
+
+
+@pytest.mark.parametrize(
+    "auth_proxy,problems",
+    [
+        ({"config": {"auth": {"sessions": {"ui": False}}}}, ["astronomer.authProxy.config.auth.sessions.ui must be a map"]),
+        ({"config": {"auth": {"sessions": False}}}, ["astronomer.authProxy.config.auth.sessions must be a map"]),
+        ({"config": {"auth": False}}, ["astronomer.authProxy.config.auth must be a map"]),
+        ({"config": "x"}, ["astronomer.authProxy.config must be a map"]),
+        ({"sessions": "x"}, ["astronomer.authProxy.sessions must be a map"]),
+        (
+            {"sessions": {"cli": []}, "config": {"auth": {"sessions": {"ui": None}}}},
+            ["astronomer.authProxy.config.auth.sessions.ui must be a map", "astronomer.authProxy.sessions.cli must be a map"],
+        ),
+        (
+            {"sessions": {"ui": False}, "config": {"auth": {"sessions": {"ui": {"idle": 900}}}}},
+            ["astronomer.authProxy.sessions.ui must be a map"],
+        ),
+    ],
+    ids=["override-client", "override-sessions", "override-auth", "override-root", "sessions", "both-layers", "fallen-through-to"],
+)
+def test_render_refuses_session_settings_that_are_not_maps(auth_proxy, problems):
+    """A value that is not a map where the path needs one replaces the whole object in node-config's
+    merge, so the render fails instead of checking a lower layer's value. Each is named once, and the
+    values beneath it are not checked. The last case sets ui.idle in the override but takes ui.absolute
+    from authProxy.sessions, where ui is false."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_chart(values={**ENABLED, "astronomer": {"authProxy": auth_proxy}}, show_only=[CONFIGMAP])
+
+    reported = error.value.stderr.decode().split("the auth proxy would refuse to start: ", 1)[1].splitlines()[0]
+    assert reported == "; ".join(problems)
 
 
 @pytest.mark.parametrize(

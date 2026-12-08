@@ -2,10 +2,13 @@
 ## Houston Cleanup Sessions CronJob
 ###############################################
 {{- /* Deletes auth proxy (BFF) session rows long past their absolute expiry. The script
-       needs only DATABASE_URL, so this pod never gets the session encryption key: take
-       nothing from the auth-proxy templates, and mount no service account token, since the
-       bootstrapper's can read every Secret in the namespace and the script never calls the
-       Kubernetes API. authProxy.enabled includes the control-plane check. */}}
+       reads only Houston's database, so this pod gets the houston-backend connection and
+       nothing else of Houston's: not its ConfigMap, JWT signing key or certificate, other
+       secrets or houston.env, and nothing from the auth-proxy templates, so never the session
+       encryption key. With no NATS, commander or registry settings, Houston's entrypoint waits
+       for none of them. It mounts no service account token either: the bootstrapper's can
+       read every Secret in the namespace, and the script never calls the Kubernetes API.
+       authProxy.enabled includes the control-plane check. */}}
 {{- if and .Values.houston.cleanupSessions.enabled (eq (include "authProxy.enabled" .) "true") }}
 {{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ "component" .Values.houston "key" "astronomer.houston")) }}
 apiVersion: {{ include "apiVersion.batch.cronjob" . }}
@@ -92,11 +95,36 @@ spec:
                   mountPath: /tmp
                 - name: tmp
                   mountPath: /houston/node_modules/.cache
-                {{- include "houston_volume_mounts" . | indent 16 }}
                 {{- include "houston_secret_volume_mounts" . | indent 16 }}
                 {{- include "custom_ca_volume_mounts" . | indent 16 }}
               env:
-                {{- include "houston_environment" . | indent 16 }}
+                - name: NODE_ENV
+                  value: "production"
+                {{- /* With no Houston ConfigMap there is no production.yaml for NODE_ENV to
+                       match, and node-config would print a warning on every run. */}}
+                - name: SUPPRESS_STRICTNESS_CHECK
+                  value: "true"
+                {{- /* Prisma reads DATABASE_URL. Houston's client picks the Postgres or MySQL
+                       engine from DATABASE__CONNECTION, which holds the same connection. */}}
+                {{- if $secretsFromFiles }}
+                - name: HOUSTON_SECRETS_FROM_FILES
+                  value: "true"
+                - name: DATABASE__CONNECTION_FILE
+                  value: /etc/astronomer/secrets/DATABASE__CONNECTION
+                - name: DATABASE_URL_FILE
+                  value: /etc/astronomer/secrets/DATABASE_URL
+                {{- else }}
+                - name: DATABASE__CONNECTION
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ template "houston.backendSecret" . }}
+                      key: connection
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ template "houston.backendSecret" . }}
+                      key: connection
+                {{- end }}
               {{- if .Values.houston.cleanupSessions.readinessProbe }}
               readinessProbe: {{ tpl (toYaml .Values.houston.cleanupSessions.readinessProbe) . | nindent 16 }}
               {{- end }}
@@ -117,7 +145,6 @@ spec:
               emptyDir: {}
             - name: tmp
               emptyDir: {}
-            {{- include "houston_volumes" . | indent 12 }}
-            {{- include "houston_secret_volumes" . | indent 12 }}
+            {{- include "houston_database_secret_volumes" . | indent 12 }}
             {{- include "custom_ca_volumes" . | indent 12 }}
 {{- end }}

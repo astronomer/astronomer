@@ -1,7 +1,8 @@
 """The Houston CronJob that deletes old auth proxy (BFF) session rows.
 
 It runs `yarn cleanup-sessions` in the Houston image, only while the auth proxy is on, and
-needs only DATABASE_URL. It must never receive the session encryption key.
+reads only Houston's database. It gets that connection and nothing else of Houston's, and
+never the session encryption key.
 """
 
 import copy
@@ -17,6 +18,8 @@ TEMPLATE = "charts/astronomer/templates/houston/cronjobs/houston-cleanup-session
 NAME = "release-name-houston-cleanup-sessions"
 SESSION_KEY_ENV = "AUTH_PROXY_SESSION_SECRET_KEY"
 GENERATED_SESSION_KEY_SECRET = "release-name-houston-auth-proxy-session-key"
+BACKEND_SECRET = "release-name-houston-backend"
+JWT_SECRETS = {"release-name-houston-jwt-signing-key", "release-name-houston-jwt-signing-certificate"}
 
 AUTH_PROXY_ON = {"global": {"authProxy": {"enabled": True}}}
 
@@ -143,20 +146,46 @@ def test_never_gets_the_session_key(secrets_from_files, session_key_secret):
         assert secret_name not in secret_names_in_env(container), name
 
 
-@pytest.mark.parametrize(
-    "policy",
-    [
-        "charts/astronomer/templates/commander/commander-networkpolicy.yaml",
-        "charts/astronomer/templates/registry/registry-networkpolicy.yaml",
-    ],
-)
-def test_network_policies_admit_the_job(policy):
-    """Houston's entrypoint waits for Commander and the registry, so their NetworkPolicies must admit
-    the job's component label. Otherwise it waits forever, and Forbid skips every later run."""
-    docs = render({"global": {"networkPolicy": {"enabled": True}}}, show_only=(TEMPLATE, policy))
-    (cronjob,) = (doc for doc in docs if doc["kind"] == "CronJob")
-    (network_policy,) = (doc for doc in docs if doc["kind"] == "NetworkPolicy")
-    labels = cronjob["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
-    selector = {"podSelector": {"matchLabels": {"tier": "astronomer", "release": "release-name", "component": labels["component"]}}}
+@pytest.mark.parametrize("secrets_from_files", [False, True], ids=["env", "secrets-from-files"])
+def test_gets_only_the_database_connection(secrets_from_files):
+    """Houston's other pods get its ConfigMap, JWT signing key and certificate, every houston.secret[]
+    and houston.env entry, and CP_ID under controlPlaneHA. This one gets the houston-backend
+    connection alone, even with all of those configured."""
+    values = {
+        "global": {
+            "plane": {"mode": "control", "domainPrefix": "cp01"},
+            "controlPlaneHA": {"enabled": True, "globalBaseDomain": "astro.example.com"},
+            "secretsFromFiles": {"enabled": secrets_from_files},
+        },
+        "astronomer": {
+            "authProxy": {"sessionSecretKeySecretName": "shared-session-key"},
+            "houston": {
+                "env": [{"name": "OPERATOR_SETTING", "value": "on"}],
+                "secret": [{"envName": "EMAIL__SMTP_URL", "secretName": "smtp"}],
+            },
+        },
+    }
+    docs = render(values)
 
-    assert any(selector in rule.get("from", []) for rule in network_policy["spec"]["ingress"])
+    assert len(docs) == 1
+    spec = docs[0]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert not [volume["name"] for volume in spec["volumes"] if "configMap" in volume]
+    assert secret_names_in_volumes(spec) == ({BACKEND_SECRET} if secrets_from_files else set())
+    assert not JWT_SECRETS & secret_names_in_volumes(spec)
+    for name, container in get_containers_by_name(docs[0], include_init_containers=True).items():
+        assert secret_names_in_env(container) <= {BACKEND_SECRET}, name
+
+    cleanup = get_containers_by_name(docs[0])["cleanup"]
+    assert secret_names_in_env(cleanup) == (set() if secrets_from_files else {BACKEND_SECRET})
+    # No COMMANDER__HOST, REGISTRY__HOST or NATS__SERVERS either, so Houston's entrypoint waits
+    # for none of them, and no NetworkPolicy needs to admit this job.
+    database = (
+        {"HOUSTON_SECRETS_FROM_FILES", "DATABASE__CONNECTION_FILE", "DATABASE_URL_FILE"}
+        if secrets_from_files
+        else {"DATABASE__CONNECTION", "DATABASE_URL"}
+    )
+    assert set(get_env_vars_dict(cleanup["env"])) == {"NODE_ENV", "SUPPRESS_STRICTNESS_CHECK"} | database
+    if secrets_from_files:
+        (volume,) = (volume for volume in spec["volumes"] if volume["name"] == "houston-secrets")
+        items = [item for source in volume["projected"]["sources"] for item in source["secret"]["items"]]
+        assert {item["path"] for item in items} == {"DATABASE__CONNECTION", "DATABASE_URL"}
