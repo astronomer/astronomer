@@ -127,6 +127,7 @@ class TestVectorConfigmap:
             "git-sync-relay",
             "dag-server",
             "airflow-downgrade",
+            "db-migration-job",
             "meta-cleanup",
             "dag-processor",
         ]
