@@ -382,10 +382,20 @@ def session_values(sessions=None, overrides=None):
         ),
         (
             {"ui": {"absolute": 86400}},
-            {"ui": {"absolute": 60}},
+            {"ui": {"absolute": 600}},
             [
                 "houston-api's default ui.idle (1800) must not be greater than "
-                "astronomer.authProxy.config.auth.sessions.ui.absolute (60)"
+                "astronomer.authProxy.config.auth.sessions.ui.absolute (600)"
+            ],
+        ),
+        (
+            {"ui": {"idle": 119}, "cli": {"idle": 60, "absolute": 30}},
+            None,
+            [
+                "astronomer.authProxy.sessions.ui.idle (119) must be at least 120 seconds, "
+                "because activity extends it at most once a minute",
+                "astronomer.authProxy.sessions.cli.idle (60) must be at least 120 seconds, "
+                "because activity extends it at most once a minute",
             ],
         ),
         (
@@ -404,7 +414,14 @@ def session_values(sessions=None, overrides=None):
             ["astronomer.authProxy.config.auth.sessions.cacheTTL must be an integer of 0 or more (seconds)"],
         ),
     ],
-    ids=["idle-over-default-absolute", "idle-over-absolute", "override-wins", "not-whole-seconds", "override-cache-ttl"],
+    ids=[
+        "idle-over-default-absolute",
+        "idle-over-absolute",
+        "override-wins",
+        "idle-too-short-to-extend",
+        "not-whole-seconds",
+        "override-cache-ttl",
+    ],
 )
 def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides, problems):
     """Settings houston-api rejects at startup fail the render instead, naming where each value came from."""
@@ -418,10 +435,11 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
     "sessions,overrides",
     [
         ({"ui": {"idle": 43200}, "cli": {"idle": 43200}}, None),
+        ({"ui": {"idle": 120, "absolute": 120}}, None),
         ({"ui": {"idle": 1_000_000, "absolute": 1_000_000}, "cacheTTL": 0}, None),
         ({"ui": {"idle": 50000}}, {"ui": {"absolute": 86400}}),
     ],
-    ids=["idle-equals-default-absolute", "large-values-and-no-cache", "override-raises-absolute"],
+    ids=["idle-equals-default-absolute", "shortest-idle", "large-values-and-no-cache", "override-raises-absolute"],
 )
 def test_render_accepts_sessions_the_auth_proxy_accepts(sessions, overrides):
     docs = render_chart(values=session_values(sessions, overrides), show_only=[CONFIGMAP])

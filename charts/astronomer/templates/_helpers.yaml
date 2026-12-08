@@ -244,7 +244,9 @@ Fails the render on session settings that would stop the auth proxy at startup, 
 houston-api applies in src/bff/sessions/config.js. Each value is taken from the first of these that
 sets it, the order in which the auth proxy layers its config: authProxy.config, authProxy.sessions,
 then houston-api's default. The defaults mirror auth.sessions in houston-api's config/default.yaml;
-keep them in step. Rotation and anything else houston-api doesn't validate yet are left alone.
+keep them in step. Activity extends idle at most once a minute, so idle needs at least 120 seconds,
+houston-api's MIN_IDLE_SECONDS. Rotation and anything else houston-api doesn't validate yet are left
+alone.
 */ -}}
 {{- define "authProxy.validateSessions" -}}
 {{- $defaults := dict "ui" (dict "idle" 1800 "absolute" 43200) "cli" (dict "idle" 28800 "absolute" 43200) "cacheTTL" 10 -}}
@@ -286,6 +288,10 @@ keep them in step. Rotation and anything else houston-api doesn't validate yet a
       {{- $problems = append $problems (printf "%s must be a positive integer (seconds)" $setting.name) -}}
       {{- $valid = false -}}
     {{- end -}}
+  {{- end -}}
+  {{- if and $valid (lt (int64 $idle.value) 120) -}}
+    {{- $problems = append $problems (printf "%s (%d) must be at least 120 seconds, because activity extends it at most once a minute" $idle.name (int64 $idle.value)) -}}
+    {{- $valid = false -}}
   {{- end -}}
   {{- if and $valid (gt (int64 $idle.value) (int64 $absolute.value)) -}}
     {{- $problems = append $problems (printf "%s (%d) must not be greater than %s (%d)" $idle.name (int64 $idle.value) $absolute.name (int64 $absolute.value)) -}}

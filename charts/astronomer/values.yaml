@@ -639,8 +639,9 @@ authProxy:
 
   # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
   # proxy's and Houston's config so they agree. Unset lifetimes and rotation keep houston-api's defaults.
-  # Lifetimes are whole seconds, `ui` and `cli` each with `idle` and `absolute`. The chart refuses to
-  # render an `idle` greater than its `absolute`, which would stop the auth proxy at startup.
+  # Lifetimes are whole seconds, `ui` and `cli` each with `idle` and `absolute`. Activity extends
+  # `idle` at most once a minute, so the chart refuses an `idle` under 120 or greater than its
+  # `absolute`, either of which would stop the auth proxy at startup.
   sessions:
     # -- Seconds each auth proxy replica caches a session, and the cap Houston puts on the Airflow
     # ingress auth cache; bounds how long a revoked session keeps working. 0 turns caching off.
