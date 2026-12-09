@@ -167,6 +167,105 @@ gcp_cloud_logging:
   {{ $config | toJson | print }}
 {{- end }}
 
+{{- define "authProxy.selectorLabels" -}}
+tier: astronomer
+component: {{ include "authProxy.name" . }}
+release: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "authProxy.labels" -}}
+{{ include "authProxy.selectorLabels" . }}
+chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+heritage: {{ .Release.Service }}
+plane: {{ .Values.global.plane.mode }}
+{{- end -}}
+
+{{- define "authProxy.databaseUrlEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ template "houston.backendSecret" . }}
+      key: connection
+{{- end -}}
+
+{{- /* Placeholder until the auth proxy contract fixes the name; it must end in SecretKey so houston-api redacts it. */ -}}
+{{- define "authProxy.sessionKeyEnvName" -}}
+AUTH_PROXY_SESSION_SECRET_KEY
+{{- end -}}
+
+{{- define "authProxy.sessionKeySecretName" -}}
+{{ default (printf "%s-session-key" (include "authProxy.serviceName" .)) .Values.authProxy.sessionSecretKeySecretName }}
+{{- end -}}
+
+{{- define "authProxy.proofSecretName" -}}
+{{ default (printf "%s-proof" (include "authProxy.serviceName" .)) .Values.authProxy.proofSecretName }}
+{{- end -}}
+
+{{- define "authProxy.houstonProofEnv" -}}
+- name: AUTH_PROXY_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "authProxy.proofSecretName" . }}
+      key: token
+- name: AUTH_PROXY_PREVIOUS_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "authProxy.proofSecretName" . }}
+      key: previousToken
+      optional: true
+{{- end -}}
+
+{{- /* The previous value exists only during a rotation, so its file is optional. */ -}}
+{{- define "authProxy.houstonProofSecretSources" -}}
+- secret:
+    name: {{ include "authProxy.proofSecretName" . }}
+    items:
+      - key: token
+        path: AUTH_PROXY_TOKEN
+- secret:
+    name: {{ include "authProxy.proofSecretName" . }}
+    optional: true
+    items:
+      - key: previousToken
+        path: AUTH_PROXY_PREVIOUS_TOKEN
+{{- end -}}
+
+{{- define "houston.helmDomainConfig" -}}
+baseDomain: {{ .Values.global.baseDomain }}
+{{- if .Values.global.controlPlaneHA.enabled }}
+controlPlaneHA:
+  enabled: {{ .Values.global.controlPlaneHA.enabled }}
+globalBaseDomain: {{ .Values.global.controlPlaneHA.globalBaseDomain }}
+{{- with .Values.global.controlPlaneHA.cookieDomain }}
+cookieDomain: {{ . }}
+{{- end }}
+{{- with .Values.global.controlPlaneHA.cookieName }}
+cookieName: {{ . }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "astronomer.ingressControllerPeers" -}}
+{{- if .Values.global.authSidecar.enabled -}}
+- namespaceSelector:
+    matchLabels:
+      network.openshift.io/policy-group: ingress
+{{- if .Values.global.authSidecar.ingressAllowedNamespaces }}
+- namespaceSelector:
+    matchExpressions:
+    - key: kubernetes.io/metadata.name
+      operator: In
+      values: {{ .Values.global.authSidecar.ingressAllowedNamespaces | toJson }}
+{{- end }}
+{{- else -}}
+- podSelector:
+    matchLabels:
+      tier: nginx
+      component: cp-ingress-controller
+      release: {{ .Release.Name }}
+{{- end }}
+{{- end -}}
+
 {{ define "houston.backendSecret" -}}
 {{ default (printf "%s-houston-backend" .Release.Name) .Values.houston.backendSecretName }}
 {{- end }}
@@ -675,7 +774,11 @@ operator-defined secret list.
 {{- $secretsFromFiles := eq "true" (include "secretsFromFiles.enabled" (dict "ctx" . "component" .Values.houston "key" "astronomer.houston")) }}
 {{- /* REGISTRY__AUTH_HEADER is delivered to the API from its own volume; a secret[] copy
        would give that container a second REGISTRY__AUTH_HEADER_FILE. */}}
-{{- include "houston.secretsFromFiles.assert" (dict "ctx" . "enabled" $secretsFromFiles "key" "astronomer.houston" "component" "houston" "env" .Values.houston.env "secrets" .Values.houston.secret "chartFiles" (list "DATABASE__CONNECTION" "DATABASE_URL" "REGISTRY__AUTH_HEADER")) }}
+{{- $chartFiles := list "DATABASE__CONNECTION" "DATABASE_URL" "REGISTRY__AUTH_HEADER" }}
+{{- if eq (include "authProxy.enabled" .) "true" }}
+{{- $chartFiles = concat $chartFiles (list "AUTH_PROXY_TOKEN" "AUTH_PROXY_PREVIOUS_TOKEN") }}
+{{- end }}
+{{- include "houston.secretsFromFiles.assert" (dict "ctx" . "enabled" $secretsFromFiles "key" "astronomer.houston" "component" "houston" "env" .Values.houston.env "secrets" .Values.houston.secret "chartFiles" $chartFiles) }}
 {{- if $secretsFromFiles }}
 - name: HOUSTON_SECRETS_FROM_FILES
   value: "true"
@@ -921,37 +1024,47 @@ combined into a single projected volume.
 
 REGISTRY__AUTH_HEADER is deliberately absent: it is only consumed by the API
 container, so it gets its own volume there rather than being mounted into all
-~14 houston workloads.
+~14 houston workloads. The auth proxy proof secret is API-only too, but it joins
+this volume (authProxyProof) because its optional previous value must sit in the
+loader's default directory rather than behind a <VAR>_FILE path.
 */}}
 {{- define "houston_secret_volumes" }}
-{{- if eq "true" (include "secretsFromFiles.enabled" (dict "ctx" . "component" .Values.houston "key" "astronomer.houston")) }}
+{{- include "houston.secretsVolume" (dict "ctx" . "authProxyProof" false) }}
+{{- end }}
+
+{{- define "houston.secretsVolume" }}
+{{- $ctx := .ctx }}
+{{- if eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ctx "component" $ctx.Values.houston "key" "astronomer.houston")) }}
 - name: houston-secrets
   projected:
-    {{- include "astronomer.secretsFromFiles.defaultMode" . | nindent 4 }}
+    {{- include "astronomer.secretsFromFiles.defaultMode" $ctx | nindent 4 }}
     sources:
       - secret:
-          name: {{ template "houston.backendSecret" . }}
+          name: {{ template "houston.backendSecret" $ctx }}
           items:
             - key: connection
               path: DATABASE__CONNECTION
             - key: connection
               path: DATABASE_URL
-      {{- if not (((.Values.houston.config.deployments).database).connection) }}
+      {{- if not ((($ctx.Values.houston.config.deployments).database).connection) }}
       - secret:
-          name: {{ template "houston.airflowBackendSecret" . }}
+          name: {{ template "houston.airflowBackendSecret" $ctx }}
           items:
             - key: connection
               path: DEPLOYMENTS__DATABASE__CONNECTION
       {{- end }}
-      {{- range $i, $config := .Values.houston.secret }}
+      {{- range $i, $config := $ctx.Values.houston.secret }}
       - secret:
           name: {{ $config.secretName }}
           items:
             - key: {{ default "value" $config.secretKey }}
               path: {{ $config.envName }}
       {{- end }}
-      {{- if .Values.global.controlPlaneHA.enabled }}
-      {{- include "houston.cpIdSecretSource" . | nindent 6 }}
+      {{- if $ctx.Values.global.controlPlaneHA.enabled }}
+      {{- include "houston.cpIdSecretSource" $ctx | nindent 6 }}
+      {{- end }}
+      {{- if .authProxyProof }}
+      {{- include "authProxy.houstonProofSecretSources" $ctx | nindent 6 }}
       {{- end }}
 {{- end }}
 {{- end }}
@@ -1364,6 +1477,33 @@ repo-root template has no access to that and would otherwise render an unnoticed
 {{- define "houston.mcpAgentAuthUrl" -}}
 nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:{{ .Values.ports.houstonHTTP }}/v1/authorization/agent
 {{- end }}
+
+{{- /* Houston's public hosts go through the auth proxy when it's on, so no edge route reaches Houston directly. */ -}}
+{{- define "houston.ingressBackend" -}}
+service:
+{{- if eq (include "authProxy.enabled" .) "true" }}
+  name: {{ include "authProxy.serviceName" . }}
+  port:
+    name: http
+{{- else }}
+  name: {{ .Release.Name }}-houston
+  port:
+    name: houston-http
+{{- end }}
+{{- end -}}
+
+{{- define "houston.virtualServiceDestination" -}}
+destination:
+{{- if eq (include "authProxy.enabled" .) "true" }}
+  host: {{ include "authProxy.serviceName" . }}.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
+  port:
+    number: {{ include "authProxy.port" . }}
+{{- else }}
+  host: {{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}
+  port:
+    number: {{ .Values.ports.houstonHTTP }}
+{{- end }}
+{{- end -}}
 
 {{/* Hostname, following grafana.url's convention (charts/grafana/templates/_helpers.yaml)
 of a hardcoded component prefix on global.baseDomain, not the fullname template. */}}

@@ -34,7 +34,9 @@ auth-flow URL regardless of annotation key.
 {{- end -}}
 
 {{ define "houston.internalauthurl" -}}
-{{- if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
+{{- if eq (include "authProxy.enabled" .) "true" }}
+nginx.ingress.kubernetes.io/auth-url: http://{{ include "authProxy.serviceName" . }}.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:{{ include "authProxy.port" . }}/v1/authorization
+{{- else if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
 nginx.ingress.kubernetes.io/auth-url: http://{{ .Release.Name }}-houston.{{ .Release.Namespace }}.svc.{{ include "global.clusterDomain" . }}:8871/v1/authorization
 {{- else }}
 nginx.ingress.kubernetes.io/auth-url: https://houston.{{ include "global.authBaseDomain" . }}/v1/authorization
@@ -245,6 +247,46 @@ true
 {{- end -}}
 {{- end -}}
 
+{{- /* Here, not in the astronomer subchart, because the monitoring subcharts route their auth checks through the auth proxy too. */ -}}
+{{- define "authProxy.enabled" -}}
+{{- and .Values.global.authProxy.enabled (eq (include "astronomer.controlPlaneEnabled" .) "true") -}}
+{{- end -}}
+
+{{- define "authProxy.name" -}}
+houston-auth-proxy
+{{- end -}}
+
+{{- define "authProxy.serviceName" -}}
+{{ .Release.Name }}-{{ include "authProxy.name" . }}
+{{- end -}}
+
+{{- define "authProxy.port" -}}
+8872
+{{- end -}}
+
+{{- /* Names follow the proposed astronomer_<base_domain>_session (beside the legacy _auth cookie) and are subject to change until the session cookie contract is final. */ -}}
+{{- define "authProxy.sessionCookiePattern" -}}
+astronomer_[A-Za-z0-9_]+_(?:auth|session)
+{{- with .Values.global.controlPlaneHA.cookieName }}|{{ regexQuoteMeta . }}{{ end }}
+{{- end -}}
+
+{{- /* nginx has no global replace, so each pass strips one cookie; ten leave room for duplicate scopes and nested installs, and a request with more is refused rather than forwarded. */ -}}
+{{- define "authProxy.stripSessionCookies" -}}
+set $apc_upstream_cookie $http_cookie;
+{{- range until 10 }}
+if ($apc_upstream_cookie ~ "^(.*?)(?:^|;\s*)(?:{{ include "authProxy.sessionCookiePattern" $ }})=[^;]*(.*)$") {
+  set $apc_upstream_cookie $1$2;
+}
+{{- end }}
+if ($apc_upstream_cookie ~ "(?:^|;\s*)(?:{{ include "authProxy.sessionCookiePattern" . }})=") {
+  return 400;
+}
+if ($apc_upstream_cookie ~ "^;\s*(.*)$") {
+  set $apc_upstream_cookie $1;
+}
+proxy_set_header Cookie $apc_upstream_cookie;
+{{- end -}}
+
 {{- /*
 The namespace KEDA resolves cluster-scoped TriggerAuthentication objects in: its
 KEDA_CLUSTER_OBJECT_NAMESPACE, which defaults to the namespace KEDA runs in.
@@ -370,7 +412,8 @@ src/lib/secrets-from-files/index.ts, mirrored here because the two repositories
 cannot read each other at build time. houston, navigator and dp-link all run
 that loader. Keep this list and HOUSTON_MANAGED_SECRET_ENV_VARS in
 tests/chart_tests/test_secrets_from_files.py identical to the loader's; a drift
-test compares the two.
+test compares the two. The AUTH_PROXY_* names are ahead of houston-api, which adds
+them with the auth proxy.
 
 The loader also manages every name in HOUSTON_SECRETS_FROM_FILES_EXTRA, which the
 chart builds per component: see houston.secretsFromFiles.extraNames.
@@ -400,6 +443,9 @@ Renders a JSON list; read it with fromJsonArray.
   "EMAIL__SMTP__AUTH__USER"
   "EMAIL__SMTP__AUTH__PASS"
   "APOLLO_KEY"
+  "AUTH_PROXY_TOKEN"
+  "AUTH_PROXY_PREVIOUS_TOKEN"
+  "AUTH_PROXY_SESSION_SECRET_KEY"
   | toJson -}}
 {{- end }}
 

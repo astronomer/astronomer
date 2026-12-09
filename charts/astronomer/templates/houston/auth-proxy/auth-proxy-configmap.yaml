@@ -1,0 +1,32 @@
+#####################################
+## Astronomer Auth Proxy ConfigMap ##
+#####################################
+{{- if eq (include "authProxy.enabled" .) "true" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "authProxy.serviceName" . }}-config
+  labels: {{- include "authProxy.labels" . | nindent 4 }}
+data:
+  production.yaml: |
+    authProxy:
+      enabled: true
+      port: {{ include "authProxy.port" . }}
+      houstonUrl: http://{{ .Release.Name }}-houston:{{ .Values.ports.houstonHTTP }}
+
+    helm:
+      {{- include "houston.helmDomainConfig" . | nindent 6 }}
+    {{- with (.Values.houston.config.cors).allowedOrigins }}
+
+    cors:
+      allowedOrigins: {{- toYaml . | nindent 8 }}
+    {{- end }}
+    {{- with .Values.authProxy.sessions }}
+
+    auth:
+      sessions: {{- toYaml . | nindent 8 }}
+    {{- end }}
+
+  local-production.yaml: |
+{{ toYaml .Values.authProxy.config | indent 4 }}
+{{- end }}

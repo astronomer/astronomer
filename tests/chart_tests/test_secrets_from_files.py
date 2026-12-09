@@ -55,6 +55,7 @@ LOADER_SECRET_VOLUMES = {
     "houston-registry-auth-secret",
     "navigator-secrets",
     "dp-link-secrets",
+    "auth-proxy-secrets",
 }
 
 SECRET_FILE_MODE = 0o440
@@ -79,6 +80,7 @@ FULL_VALUES = {
     "global": {
         "plane": {"mode": "unified"},
         "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+        "authProxy": {"enabled": True},
     },
     "astronomer": ALL_CRONJOBS,
 }
@@ -180,7 +182,7 @@ class TestSecretsFromFilesDefaults:
                 assert "HOUSTON_SECRETS_FROM_FILES" not in env_vars
                 assert "REGISTRY__AUTH_HEADER_FILE" not in env_vars
             volume_names = {v["name"] for v in spec.get("volumes") or []}
-            assert not {"houston-secrets", "navigator-secrets", "dp-link-secrets"} & volume_names
+            assert not {"houston-secrets", "navigator-secrets", "dp-link-secrets", "auth-proxy-secrets"} & volume_names
 
 
 class TestSecretsFromFilesEnabled:
@@ -201,7 +203,7 @@ class TestSecretsFromFilesEnabled:
         for name, spec in workloads:
             volumes = {v["name"]: v for v in spec.get("volumes") or []}
             secret_volume = next(
-                (v for v in ("houston-secrets", "navigator-secrets", "dp-link-secrets") if v in volumes),
+                (v for v in ("houston-secrets", "navigator-secrets", "dp-link-secrets", "auth-proxy-secrets") if v in volumes),
                 None,
             )
             # Every houston-family workload must be wired; a new one that isn't
@@ -1115,6 +1117,7 @@ GATED_WORKLOADS = {
     "release-name-houston-worker",
     "release-name-navigator",
     "release-name-dp-link",
+    "release-name-houston-auth-proxy",
     "release-name-houston-db-migrations",
     "release-name-houston-upgrade-deployments",
 } | HOUSTON_CRONJOBS
@@ -1127,6 +1130,7 @@ def full_feature_values(enabled=True, plane="unified"):
             "secretsFromFiles": {"enabled": enabled},
             "dbBootstrapper": db_bootstrapper_toggle(enabled),
             "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+            "authProxy": {"enabled": True},
         },
         "astronomer": {
             "houston": {**ALL_CRONJOBS["houston"]},
@@ -1727,7 +1731,7 @@ def test_cp_refresh_hook_mounts_what_it_advertises():
     imports the loader, and the loader fails closed on a path it cannot read -- so without
     the mount this post-upgrade hook fails, and with it the whole helm upgrade.
     """
-    values = with_secrets_from_files()
+    values = with_secrets_from_files(authProxy=HA_AUTH_PROXY)
     values["global"] = {
         **values["global"],
         "plane": {"mode": "control"},
@@ -1770,11 +1774,17 @@ def test_cp_refresh_hook_mounts_what_it_advertises():
 
 
 def _secret_volume_filenames(volume):
-    """Every filename a secret/projected volume actually places in its mount dir."""
+    """Every filename a secret/projected volume is guaranteed to place in its mount dir.
+
+    An optional source places its files only when its Secret has the keys, so none of
+    them count: a <VAR>_FILE pointing at one crash-loops the loader whenever it is absent.
+    """
     sources = [volume["secret"]] if isinstance(volume.get("secret"), dict) else []
     sources += [s["secret"] for s in (volume.get("projected") or {}).get("sources") or [] if "secret" in s]
     names = set()
     for source in sources:
+        if source.get("optional"):
+            continue
         items = source.get("items")
         if items is None:
             # Whole-Secret mount: every key becomes a file, and the key names are
@@ -1851,6 +1861,8 @@ def test_no_secret_feeding_a_loader_renders_empty():
             del volume_name
             sources = [source] if "secretName" in source else [s["secret"] for s in source["sources"]]
             for src in sources:
+                if src.get("optional"):
+                    continue
                 secret_name = src.get("secretName") or src.get("name")
                 for item in src.get("items") or []:
                     projected.add((secret_name, item["key"]))
@@ -2595,6 +2607,9 @@ CP_REFRESH_GLOBAL = {
     },
 }
 
+# controlPlaneHA with the auth proxy on refuses to render without a session key every control plane shares.
+HA_AUTH_PROXY = {"sessionSecretKeySecretName": "shared-session-key"}
+
 
 def db_bootstrapper_values(sff=None, bootstrapper=None, **global_values):
     """Unified install with every bootstrapper rendered. None leaves a toggle at its default."""
@@ -2832,6 +2847,9 @@ HOUSTON_MANAGED_SECRET_ENV_VARS = {
     "EMAIL__SMTP__AUTH__USER",
     "EMAIL__SMTP__AUTH__PASS",
     "APOLLO_KEY",
+    "AUTH_PROXY_TOKEN",
+    "AUTH_PROXY_PREVIOUS_TOKEN",
+    "AUTH_PROXY_SESSION_SECRET_KEY",
 }
 
 # The other two loaders each manage one name. kuiper matches it case-insensitively,
@@ -2852,7 +2870,7 @@ def helper_names(define_name):
 @pytest.mark.parametrize(
     "define_name,mirror,count",
     [
-        ("secretsFromFiles.houstonSecretEnvVars", HOUSTON_MANAGED_SECRET_ENV_VARS, 21),
+        ("secretsFromFiles.houstonSecretEnvVars", HOUSTON_MANAGED_SECRET_ENV_VARS, 24),
         ("secretsFromFiles.commanderSecretEnvVars", COMMANDER_SECRET_ENV_VARS, 2),
     ],
     ids=["houston", "commander"],
@@ -3550,12 +3568,15 @@ class TestCpIdFromFiles:
 def test_cp_id_is_a_file_in_every_houston_workload_under_ha():
     """houston_environment and houston_secret_volumes are shared by the API, worker, the
     hooks and every cronjob; each loader container must get CP_ID the same way."""
-    values = with_secrets_from_files()
+    values = with_secrets_from_files(authProxy=HA_AUTH_PROXY)
     values["global"] = {**values["global"], **CP_REFRESH_GLOBAL}
     docs = render_chart(kube_version=newest_supported_kube_version, values=values)
 
     checked = 0
     for name, spec in houston_family_pod_specs(docs):
+        # The auth proxy gets only the database connection; CP_ID is not part of it.
+        if name == "release-name-houston-auth-proxy":
+            continue
         for container in spec["containers"]:
             env_vars = get_env_vars_dict(container.get("env") or [])
             if env_vars.get("HOUSTON_SECRETS_FROM_FILES") != "true":
@@ -3632,6 +3653,7 @@ STRICT_ALL_ON = {
         "secretsFromFiles": {"enabled": True},
         "dbBootstrapper": db_bootstrapper_toggle(True),
         "metricsReporting": {"taskUsageMetrics": {"enabled": True}},
+        "authProxy": {"enabled": True},
         "laminar": {"enabled": True},
         "postgresql": {"enabled": True},
         "prometheusPostgresExporter": {"enabled": True},
@@ -3692,6 +3714,8 @@ def merge_values(base, override):
 
 def strict_values(plane, override=None, enabled=True):
     values = merge_values(STRICT_ALL_ON, {"global": STRICT_PLANES[plane]})
+    if plane == "control-ha":
+        values = merge_values(values, {"astronomer": {"authProxy": HA_AUTH_PROXY}})
     if not enabled:
         values = merge_values(
             values, {"global": {"secretsFromFiles": {"enabled": False}, "dbBootstrapper": db_bootstrapper_toggle(False)}}
@@ -3852,6 +3876,7 @@ def test_residual_secret_key_refs_are_pinned(plane):
 # with one switch off and compares it with the all-on render.
 
 HOUSTON_DB_REFS = {"DATABASE__CONNECTION", "DATABASE_URL", "DEPLOYMENTS__DATABASE__CONNECTION", "EMAIL__SMTP_URL"}
+HOUSTON_API_ONLY_REFS = {"REGISTRY__AUTH_HEADER", "AUTH_PROXY_TOKEN", "AUTH_PROXY_PREVIOUS_TOKEN"}
 HOUSTON_LOADER_CONTAINERS = {
     ("release-name-houston", "houston"),
     ("release-name-houston-worker", "houston-worker"),
@@ -3908,7 +3933,7 @@ SWITCH_MATRIX = {
     "houston": {
         "values": {"astronomer": {"houston": _switch(False)}},
         "refs": refs(HOUSTON_LOADER_CONTAINERS | WAIT_FOR_DB_CONTAINERS, HOUSTON_DB_REFS)
-        | {("release-name-houston", "houston", "REGISTRY__AUTH_HEADER")},
+        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS),
         "stopped": HOUSTON_LOADER_CONTAINERS | {(w, "wait-for-secret") for w in HOUSTON_WAITING_WORKLOADS},
         "volumes": {w: {"houston-secrets"} for w, _c in HOUSTON_LOADER_CONTAINERS}
         | {"release-name-houston": {"houston-secrets", "houston-registry-auth-secret"}},
@@ -3997,7 +4022,7 @@ SWITCH_MATRIX = {
         "plane": "control-ha",
         "values": {"astronomer": {"houston": _switch(False)}},
         "refs": refs(HA_HOUSTON_LOADER_CONTAINERS | HA_WAIT_FOR_DB_CONTAINERS, HOUSTON_DB_REFS | {"CP_ID"})
-        | {("release-name-houston", "houston", "REGISTRY__AUTH_HEADER")},
+        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS),
         "stopped": HA_HOUSTON_LOADER_CONTAINERS | {(w, "wait-for-secret") for w in HA_HOUSTON_GATED_WORKLOADS | HOUSTON_CRONJOBS},
         "volumes": {w: {"houston-secrets"} for w, _c in HA_HOUSTON_LOADER_CONTAINERS}
         | {"release-name-houston": {"houston-secrets", "houston-registry-auth-secret"}},

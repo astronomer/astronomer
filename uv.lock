@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 
 [options]
@@ -7,8 +7,8 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
-oauthlib = "2026-11-05T22:00:00Z"
 pytest = "2026-10-30T13:00:00Z"
+oauthlib = "2026-11-05T22:00:00Z"
 
 [[package]]
 name = "aiohappyeyeballs"

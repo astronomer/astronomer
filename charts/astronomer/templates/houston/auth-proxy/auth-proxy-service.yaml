@@ -1,0 +1,19 @@
+###################################
+## Astronomer Auth Proxy Service ##
+###################################
+{{- if eq (include "authProxy.enabled" .) "true" }}
+kind: Service
+apiVersion: v1
+metadata:
+  name: {{ include "authProxy.serviceName" . }}
+  labels: {{- include "authProxy.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "authProxy.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ include "authProxy.port" . }}
+      targetPort: http
+      appProtocol: http
+{{- end }}
