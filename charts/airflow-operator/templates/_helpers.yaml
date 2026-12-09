@@ -12,18 +12,21 @@ service:
 
 {{ define "operator.privateCaDir" }}/usr/local/share/ca-certificates{{ end }}
 
+{{/* Volume names are generated, not taken from the secret name: a secret named "cert", "versions" or
+     "custom-certs" would otherwise collide with the manager's own volumes, and secret names may contain dots,
+     which are not valid in volume names. */}}
 {{ define "operator.privateCaVolumes" -}}
-{{- range .Values.global.privateCaCerts }}
-- name: {{ . }}
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
   secret:
-    secretName: {{ . }}
+    secretName: {{ $ca }}
 {{- end }}
 {{- end }}
 
 {{ define "operator.privateCaVolumeMounts" -}}
-{{- range .Values.global.privateCaCerts }}
-- name: {{ . }}
-  mountPath: {{ include "operator.privateCaDir" $ }}/{{ . }}.pem
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
+  mountPath: {{ include "operator.privateCaDir" $ }}/{{ $ca }}.pem
   subPath: cert.pem
   readOnly: true
 {{- end }}

@@ -421,16 +421,15 @@ class TestAirflowOperator:
         assert env["SSL_CERT_DIR"] == "/usr/local/share/ca-certificates"
 
         mounts = {m["name"]: m for m in manager["volumeMounts"]}
-        for ca in ("private-root-ca", "other-ca"):
-            assert mounts[ca] == {
-                "name": ca,
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        for i, ca in enumerate(("private-root-ca", "other-ca")):
+            assert mounts[f"private-ca-{i}"] == {
+                "name": f"private-ca-{i}",
                 "mountPath": f"/usr/local/share/ca-certificates/{ca}.pem",
                 "subPath": "cert.pem",
                 "readOnly": True,
             }
-        volumes = {v["name"]: v for v in pod_spec["volumes"]}
-        for ca in ("private-root-ca", "other-ca"):
-            assert volumes[ca] == {"name": ca, "secret": {"secretName": ca}}
+            assert volumes[f"private-ca-{i}"] == {"name": f"private-ca-{i}", "secret": {"secretName": ca}}
 
         # The webhook serving cert volume and mount are untouched.
         assert "cert" in volumes
@@ -454,7 +453,22 @@ class TestAirflowOperator:
             show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
         )
         volumes = {v["name"] for v in docs[0]["spec"]["template"]["spec"]["volumes"]}
-        assert {"custom-certs", "private-root-ca"} <= volumes
+        assert {"custom-certs", "private-ca-0"} <= volumes
+
+    def test_airflow_operator_private_ca_volumes_do_not_collide_with_manager_volumes(self, kube_version):
+        """A CA secret named like one of the manager's own volumes must not produce a duplicate volume name."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["cert", "custom-certs", "versions"]}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        pod_spec = docs[0]["spec"]["template"]["spec"]
+        names = [v["name"] for v in pod_spec["volumes"]]
+        assert len(names) == len(set(names))
+        mount_names = [m["name"] for m in get_containers_by_name(docs[0])["manager"]["volumeMounts"]]
+        assert len(mount_names) == len(set(mount_names))
+        assert set(mount_names) <= set(names)
 
     def test_airflow_operator_manager_has_no_private_ca_by_default(self, kube_version):
         docs = render_chart(
