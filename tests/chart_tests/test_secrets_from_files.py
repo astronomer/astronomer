@@ -1314,6 +1314,18 @@ class TestWaitForSecretGate:
         docs = render_chart(kube_version=newest_supported_kube_version, values=full_feature_values(enabled=False))
         for name, spec in pod_specs(docs):
             names = [c["name"] for c in spec.get("initContainers") or []]
+            if name == "release-name-dp-link":
+                gate = next((c for c in spec["initContainers"] if c["name"] == "wait-for-secret"), None)
+                assert gate, f"{name}: env-mode gate missing"
+                assert gate["volumeMounts"] == [
+                    {"name": "dp-link-backend-secret", "mountPath": "/etc/astronomer/backend", "readOnly": True}
+                ], name
+                assert "/etc/astronomer/backend/DATABASE_URL" in gate["command"][-1], name
+                assert SENTINEL in gate["command"][-1], name
+                volume = next(v for v in spec["volumes"] if v["name"] == "dp-link-backend-secret")
+                assert volume["secret"]["secretName"] == "release-name-houston-backend", name
+                assert volume["secret"]["items"] == [{"key": "connection", "path": "DATABASE_URL"}], name
+                continue
             assert "wait-for-secret" not in names, name
 
 
