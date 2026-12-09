@@ -355,20 +355,19 @@ class TestAirflowOperator:
 
         assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
 
-    def test_airflow_operator_runtime_versions_values_create_and_mount_nothing(self, kube_version):
+    @pytest.mark.parametrize(
+        "runtime_versions",
+        [{"versionsJson": {"runtimeVersions": {}}}, {"configMapName": "my-runtime-versions"}],
+        ids=["inline-json", "existing-configmap"],
+    )
+    def test_airflow_operator_runtime_versions_values_create_and_mount_nothing(self, kube_version, runtime_versions):
         """Test the retired runtimeVersions values still render, but no longer create or mount a ConfigMap."""
         docs = render_chart(
             validate_objects=False,
             kube_version=kube_version,
             values={
                 "global": {"airflowOperator": {"enabled": True}},
-                "airflow-operator": {
-                    "airgapped": True,
-                    "runtimeVersions": {
-                        "configMapName": "my-runtime-versions",
-                        "versionsJson": {"runtimeVersions": {}},
-                    },
-                },
+                "airflow-operator": {"airgapped": True, "runtimeVersions": runtime_versions},
             },
         )
         operator_docs = [doc for doc in docs if _is_operator_doc(doc)]
@@ -376,8 +375,10 @@ class TestAirflowOperator:
         pod_spec = deployment["spec"]["template"]["spec"]
         manager = get_containers_by_name(deployment, include_init_containers=False)["manager"]
 
-        assert not [doc for doc in operator_docs if "runtime-version" in doc["metadata"]["name"]]
-        assert "my-runtime-versions" not in {v.get("configMap", {}).get("name") for v in pod_spec["volumes"]}
+        assert not [doc for doc in operator_docs if doc["kind"] == "ConfigMap" and "runtime-version" in doc["metadata"]["name"]]
+        assert "versions" not in {v["name"] for v in pod_spec.get("volumes", [])}
+        assert "my-runtime-versions" not in {v.get("configMap", {}).get("name") for v in pod_spec.get("volumes", [])}
+        assert "/etc/config/astro-runtime/metadata/versions.json" not in {m["mountPath"] for m in manager.get("volumeMounts", [])}
         assert not [m for m in manager["volumeMounts"] if "astro-runtime" in m["mountPath"]]
 
     def test_airflow_operator_manager_defaults(self, kube_version):
