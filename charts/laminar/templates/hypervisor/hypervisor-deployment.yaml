@@ -41,9 +41,14 @@ spec:
       tolerations: {{ toYaml (default .Values.global.platformNodePool.tolerations .Values.tolerations) | nindent 8 }}
       securityContext: {{- include "platform.podSecurityContext" (list $ (include "astronomer.secretsFromFiles.podSecurityContextOverride" (dict "ctx" $ "dbBootstrapper" (not .Values.databaseBootstrapper.backendSecretName)) | fromYaml)) | nindent 8 }}
       {{- include "laminar.imagePullSecrets" . | nindent 6 }}
-      {{- if not .Values.databaseBootstrapper.backendSecretName }}
+      {{- if or (not .Values.databaseBootstrapper.backendSecretName) .Values.global.privateCaCerts }}
       initContainers:
+        {{- if not .Values.databaseBootstrapper.backendSecretName }}
         {{- include "laminar.bootstrapperInitContainer" . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.global.privateCaCerts }}
+        {{- include "laminar.sslCertCopierInitContainer" . | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: laminar-hypervisor
@@ -51,15 +56,28 @@ spec:
           imagePullPolicy: {{ .Values.images.laminar.pullPolicy }}
           securityContext: {{- include "platform.containerSecurityContext" (list $ nil) | nindent 12 }}
           command:
+            {{- if .Values.global.privateCaCerts }}
+            # Rebuild the trust store with the private CAs mounted below, so the hypervisor trusts
+            # Houston's runtime list endpoint. Same mechanism as the api-server.
+            - sh
+            - -c
+            - |
+              update-ca-certificates; exec python -m laminar hypervisor
+            {{- else }}
             - "python"
             - "-m"
             - "laminar"
             - "hypervisor"
+            {{- end }}
           resources: {{- toYaml .Values.hypervisor.resources | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.hypervisor.port }}
           env:
+            {{- if .Values.global.privateCaCerts }}
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs
+            {{- end }}
             {{- include "laminar.env" (list $ .Values.hypervisor) | nindent 12 }}
           {{- with .Values.hypervisor.livenessProbe }}
           livenessProbe: {{- toYaml . | nindent 12 }}
@@ -71,9 +89,23 @@ spec:
           startupProbe: {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.global.privateCaCerts }}
+            - name: etc-ssl-certs
+              mountPath: /etc/ssl/certs
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
             {{- include "laminar.envVolumeMount" . | nindent 12 }}
+            {{- include "laminar.custom_ca_volume_mounts" . | indent 12 }}
       volumes:
+        {{- if .Values.global.privateCaCerts }}
+        - name: etc-ssl-certs
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
         {{- include "laminar.envVolume" . | nindent 8 }}
+        {{- include "laminar.custom_ca_volumes" . | indent 8 }}
         {{- /* Same guard as the initContainers: only laminar-bootstrapper mounts it. */}}
         {{- if not .Values.databaseBootstrapper.backendSecretName }}
         {{- include "astronomer.dbBootstrapper.secretVolume" . | nindent 8 }}
