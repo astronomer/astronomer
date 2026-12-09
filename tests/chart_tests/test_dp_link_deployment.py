@@ -281,7 +281,7 @@ class TestDpLinkDeployment:
 
         assert len(docs) == 1
         init_containers = docs[0]["spec"]["template"]["spec"]["initContainers"]
-        assert len(init_containers) == 1
+        assert [c["name"] for c in init_containers] == ["etc-ssl-certs-copier", "wait-for-secret"]
 
         init_container = init_containers[0]
         assert init_container["name"] == "etc-ssl-certs-copier"
@@ -290,6 +290,53 @@ class TestDpLinkDeployment:
         # Verify volume mount
         volume_mounts = {vm["name"]: vm["mountPath"] for vm in init_container["volumeMounts"]}
         assert volume_mounts["etc-ssl-certs"] == "/etc/ssl/certs_copy"
+
+    def test_dp_link_waits_for_bootstrapped_backend_secret_in_env_mode(self, kube_version):
+        """on a fresh install houston-backend holds the sentinel until
+        houston's bootstrapper replaces it. dp-link reads DATABASE_URL by
+        secretKeyRef once at start and Prisma never re-reads it, so it must not
+        start until the Secret is bootstrapped. The gate polls its own mount of the
+        Secret, since a mount is refreshed in place and an env var is not."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values=CONTROL_MODE,
+            show_only=["charts/astronomer/templates/dp-link/dp-link-deployment.yaml"],
+        )
+
+        assert len(docs) == 1
+        spec = docs[0]["spec"]["template"]["spec"]
+        gate = next(c for c in spec["initContainers"] if c["name"] == "wait-for-secret")
+        assert gate["volumeMounts"] == [
+            {"name": "dp-link-backend-secret", "mountPath": "/etc/astronomer/backend", "readOnly": True}
+        ]
+        script = gate["command"][-1]
+        assert "/etc/astronomer/backend/DATABASE_URL" in script
+        assert "__ASTRONOMER_NOT_BOOTSTRAPPED__" in script
+
+        volume = next(v for v in spec["volumes"] if v["name"] == "dp-link-backend-secret")
+        assert volume["secret"] == {
+            "secretName": "release-name-houston-backend",
+            "defaultMode": 0o444,
+            "items": [{"key": "connection", "path": "DATABASE_URL"}],
+        }
+
+        # The dp-link container keeps reading the secret from env, not the gate's mount.
+        dp_link = get_containers_by_name(docs[0])["dp-link"]
+        assert "dp-link-backend-secret" not in {vm["name"] for vm in dp_link["volumeMounts"]}
+        env_vars = get_env_vars_dict(dp_link["env"])
+        assert env_vars["DATABASE_URL"] == {"secretKeyRef": {"name": "release-name-houston-backend", "key": "connection"}}
+
+    def test_dp_link_gate_uses_custom_backend_secret_name(self, kube_version):
+        """A customer-provided backend secret has no sentinel, so the gate passes at
+        once, but it must still mount the secret dp-link actually reads."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values={**CONTROL_MODE, "astronomer": {"houston": {"backendSecretName": "my-backend"}}},
+            show_only=["charts/astronomer/templates/dp-link/dp-link-deployment.yaml"],
+        )
+
+        volume = next(v for v in docs[0]["spec"]["template"]["spec"]["volumes"] if v["name"] == "dp-link-backend-secret")
+        assert volume["secret"]["secretName"] == "my-backend"
 
     def test_dp_link_user_provided_env_vars_and_secret_vars(self, kube_version):
         """Test that user-provided env vars and secret vars are injected into the dp-link container."""
