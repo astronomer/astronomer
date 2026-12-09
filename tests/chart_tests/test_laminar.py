@@ -775,6 +775,8 @@ class TestLaminar:
         hypervisor = c_by_name["laminar-hypervisor"]
         assert hypervisor["command"][:2] == ["sh", "-c"]
         assert "update-ca-certificates" in hypervisor["command"][2]
+        # exec makes Python PID 1, so it receives Kubernetes' SIGTERM and can shut down gracefully.
+        assert hypervisor["command"][2].strip().endswith("exec python -m laminar hypervisor")
         assert get_env_vars_dict(hypervisor["env"])["SSL_CERT_DIR"] == "/etc/ssl/certs"
 
     def test_laminar_hypervisor_has_no_privateca_by_default(self, kube_version):

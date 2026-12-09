@@ -62,7 +62,7 @@ spec:
             - sh
             - -c
             - |
-              update-ca-certificates; python -m laminar hypervisor
+              update-ca-certificates; exec python -m laminar hypervisor
             {{- else }}
             - "python"
             - "-m"
