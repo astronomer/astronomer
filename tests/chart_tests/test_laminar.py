@@ -180,6 +180,8 @@ class TestLaminar:
             "laminar_hypervisor__disabled_metrics_csv": '""',
             "laminar_hypervisor__dry_run_healers_csv": "CatatonicWorkerTerminator",
             "laminar_cluster_domain": "cluster.local",
+            "laminar_remote_metadata__url": "https://houston.example.com/v1/updates/laminar",
+            "laminar_remote_metadata__runtime_versions_url": "https://houston.example.com/v1/updates/astronomer-runtime",
         }
 
     @pytest.mark.parametrize("values", [{}, {"laminar": {"hypervisor": {"replicas": 3}}}], ids=["default", "override"])
@@ -725,6 +727,8 @@ class TestLaminar:
             "laminar_hypervisor__disabled_metrics_csv": '""',
             "laminar_hypervisor__dry_run_healers_csv": "CatatonicWorkerTerminator",
             "laminar_cluster_domain": "cluster.local",
+            "laminar_remote_metadata__url": "https://houston.example.com/v1/updates/laminar",
+            "laminar_remote_metadata__runtime_versions_url": "https://houston.example.com/v1/updates/astronomer-runtime",
         }
 
         apiserver_ingress = by_kind_and_name["ingress_laminar_ingress"]
@@ -774,6 +778,62 @@ class TestLaminar:
         assert volume_mount_search_result == expected_volume_mounts_result
         assert volume_search_result == expected_volume_result
         assert apiserver_container_env["SSL_CERT_DIR"] == "/etc/ssl/certs"
+
+    @pytest.mark.parametrize("plane_mode", ["unified", "data"])
+    def test_laminar_hypervisor_privateca_enabled(self, kube_version, plane_mode):
+        """The hypervisor mounts every global.privateCaCerts secret, like the apiserver."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values={"global": {"privateCaCerts": ["private-root-ca"], "laminar": {"enabled": True}, "plane": {"mode": plane_mode}}},
+            show_only=[HYPERVISOR_DEPLOYMENT_TEMPLATE],
+        )
+        hypervisor_deployment = get_docs_by_kind_and_name(docs)["deployment_laminar_hypervisor"]
+        volume_mounts = jmespath.search(
+            "spec.template.spec.containers[?name == 'laminar-hypervisor'].volumeMounts[] | [?name == 'private-root-ca']",
+            hypervisor_deployment,
+        )
+        volumes = jmespath.search("spec.template.spec.volumes[?name == 'private-root-ca']", hypervisor_deployment)
+        assert volume_mounts == [
+            {
+                "mountPath": "/usr/local/share/ca-certificates/private-root-ca.crt",
+                "name": "private-root-ca",
+                "subPath": "cert.pem",
+            }
+        ]
+        assert volumes == [{"name": "private-root-ca", "secret": {"secretName": "private-root-ca"}}]
+
+    def test_laminar_hypervisor_privateca_trust_store_is_rebuilt(self, kube_version):
+        """With a private CA the hypervisor rebuilds its trust store, also with a BYO backend secret."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values={
+                "global": {"privateCaCerts": ["private-root-ca"], "laminar": {"enabled": True}},
+                "laminar": BYO_BACKEND_SECRET["laminar"],
+            },
+            show_only=[HYPERVISOR_DEPLOYMENT_TEMPLATE],
+        )
+        deployment = get_docs_by_kind_and_name(docs)["deployment_laminar_hypervisor"]
+        c_by_name = get_containers_by_name(deployment, include_init_containers=True)
+        assert "etc-ssl-certs-copier" in c_by_name
+        assert "laminar-bootstrapper" not in c_by_name
+        hypervisor = c_by_name["laminar-hypervisor"]
+        assert hypervisor["command"][:2] == ["sh", "-c"]
+        assert "update-ca-certificates" in hypervisor["command"][2]
+        # exec makes Python PID 1, so it receives Kubernetes' SIGTERM and can shut down gracefully.
+        assert hypervisor["command"][2].strip().endswith("exec python -m laminar hypervisor")
+        assert get_env_vars_dict(hypervisor["env"])["SSL_CERT_DIR"] == "/etc/ssl/certs"
+
+    def test_laminar_hypervisor_has_no_privateca_by_default(self, kube_version):
+        docs = render_chart(
+            kube_version=kube_version,
+            values={"global": {"laminar": {"enabled": True}}},
+            show_only=[HYPERVISOR_DEPLOYMENT_TEMPLATE],
+        )
+        deployment = get_docs_by_kind_and_name(docs)["deployment_laminar_hypervisor"]
+        c_by_name = get_containers_by_name(deployment, include_init_containers=True)
+        assert "etc-ssl-certs-copier" not in c_by_name
+        assert c_by_name["laminar-hypervisor"]["command"] == ["python", "-m", "laminar", "hypervisor"]
+        assert "SSL_CERT_DIR" not in get_env_vars_dict(c_by_name["laminar-hypervisor"]["env"])
 
     @pytest.mark.parametrize("plane_mode", ["unified", "data"])
     def test_laminar_database_name_override(self, kube_version, plane_mode):
