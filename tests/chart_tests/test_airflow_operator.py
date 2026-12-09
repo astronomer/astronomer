@@ -401,6 +401,86 @@ class TestAirflowOperator:
         webhook_services = [doc for doc in docs if "webhook" in doc.get("metadata", {}).get("name", "")]
         assert len(webhook_services) == 0
 
+    def test_airflow_operator_manager_trusts_private_ca(self, kube_version):
+        """The manager mounts every global.privateCaCerts secret and points SSL_CERT_DIR at them.
+
+        The manager fetches the runtime list from Houston, whose certificate may be signed by the
+        platform's private CA. SSL_CERT_DIR adds to the image's own CA bundle, so public CAs stay trusted.
+        """
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["private-root-ca", "other-ca"]}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        assert len(docs) == 1
+        pod_spec = docs[0]["spec"]["template"]["spec"]
+        manager = get_containers_by_name(docs[0])["manager"]
+
+        env = {e["name"]: e.get("value") for e in manager["env"]}
+        assert env["SSL_CERT_DIR"] == "/usr/local/share/ca-certificates"
+
+        mounts = {m["name"]: m for m in manager["volumeMounts"]}
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        for i, ca in enumerate(("private-root-ca", "other-ca")):
+            assert mounts[f"private-ca-{i}"] == {
+                "name": f"private-ca-{i}",
+                "mountPath": f"/usr/local/share/ca-certificates/{ca}.pem",
+                "subPath": "cert.pem",
+                "readOnly": True,
+            }
+            assert volumes[f"private-ca-{i}"] == {"name": f"private-ca-{i}", "secret": {"secretName": ca}}
+
+        # The webhook serving cert volume and mount are untouched.
+        assert "cert" in volumes
+        assert "cert" in mounts
+
+    def test_airflow_operator_manager_trusts_private_ca_with_custom_webhook_certs(self, kube_version):
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={
+                "global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["private-root-ca"]},
+                "airflow-operator": {
+                    "certManager": {"enabled": False},
+                    "webhooks": {
+                        "useCustomTlsCerts": True,
+                        "customCertsSecretName": "custom-certs-secret",
+                        "caBundle": "Y2E=",
+                    },
+                },
+            },
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        volumes = {v["name"] for v in docs[0]["spec"]["template"]["spec"]["volumes"]}
+        assert {"custom-certs", "private-ca-0"} <= volumes
+
+    def test_airflow_operator_private_ca_volumes_do_not_collide_with_manager_volumes(self, kube_version):
+        """A CA secret named like one of the manager's own volumes must not produce a duplicate volume name."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["cert", "custom-certs", "versions"]}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        pod_spec = docs[0]["spec"]["template"]["spec"]
+        names = [v["name"] for v in pod_spec["volumes"]]
+        assert len(names) == len(set(names))
+        mount_names = [m["name"] for m in get_containers_by_name(docs[0])["manager"]["volumeMounts"]]
+        assert len(mount_names) == len(set(mount_names))
+        assert set(mount_names) <= set(names)
+
+    def test_airflow_operator_manager_has_no_private_ca_by_default(self, kube_version):
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        manager = get_containers_by_name(docs[0])["manager"]
+        assert "SSL_CERT_DIR" not in {e["name"] for e in manager["env"]}
+        assert not any("ca-certificates" in m["mountPath"] for m in manager["volumeMounts"])
+
     def test_airflow_operator_manager_metrics_enabled(self, kube_version):
         """Test Airflow Operator manager with metrics endpoints enabled"""
         docs = render_chart(

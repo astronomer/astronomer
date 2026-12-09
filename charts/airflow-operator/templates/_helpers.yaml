@@ -9,6 +9,29 @@ service:
   path: '{{ .path }}'
 {{- end }}
 
+
+{{ define "operator.privateCaDir" }}/usr/local/share/ca-certificates{{ end }}
+
+{{/* Volume names are generated, not taken from the secret name: a secret named "cert", "versions" or
+     "custom-certs" would otherwise collide with the manager's own volumes, and secret names may contain dots,
+     which are not valid in volume names. */}}
+{{ define "operator.privateCaVolumes" -}}
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
+  secret:
+    secretName: {{ $ca }}
+{{- end }}
+{{- end }}
+
+{{ define "operator.privateCaVolumeMounts" -}}
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
+  mountPath: {{ include "operator.privateCaDir" $ }}/{{ $ca }}.pem
+  subPath: cert.pem
+  readOnly: true
+{{- end }}
+{{- end }}
+
 # Declaring volumes for the Operator manager deployment, either use Certmanager-provided
 {{ define "manager.volumes" -}}
 {{ printf "\n" -}}
@@ -28,6 +51,7 @@ service:
     defaultMode: 420
     secretName: {{ .Values.webhooks.customCertsSecretName }}
 {{- end -}}
+{{- include "operator.privateCaVolumes" . }}
 {{- end }}
 
 {{ define "manager.volumeMounts" -}}
@@ -46,6 +70,7 @@ service:
   name: custom-certs
   readOnly: true
 {{- end -}}
+{{- include "operator.privateCaVolumeMounts" . }}
 {{- end }}
 
 {{ define "manager.args" -}}
@@ -84,6 +109,10 @@ service:
 {{- end }}
     - name: CLUSTER_DOMAIN
       value: {{ include "global.clusterDomain" . | quote }}
+{{- if .Values.global.privateCaCerts }}
+    - name: SSL_CERT_DIR
+      value: {{ include "operator.privateCaDir" . }}
+{{- end }}
 {{- range $i, $config := .Values.manager.env }}
     - name: {{ $config.name }}
       value: {{ $config.value | quote }}
