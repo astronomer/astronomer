@@ -615,6 +615,46 @@ class TestLaminar:
         assert "laminar_scaling__keda_namespace=keda-cluster" in env
         assert "keda-system" not in env
 
+    def test_env_configmap_points_laminar_at_houston(self, kube_version):
+        """Test that laminar reads laminar.json and the runtime list from Houston."""
+        docs = render_chart(
+            kube_version=kube_version,
+            values=laminar_values(),
+            show_only=[LAMINAR_ENV_CONFIGMAP_TEMPLATE],
+        )
+        lines = docs[0]["data"]["laminar.env"].splitlines()
+
+        assert "laminar_remote_metadata__url=https://houston.example.com/v1/updates/laminar" in lines
+        assert "laminar_remote_metadata__runtime_versions_url=https://houston.example.com/v1/updates/astronomer-runtime" in lines
+
+    def test_env_configmap_follows_the_control_plane_ha_hostname(self, kube_version):
+        """Test that under control plane HA laminar reads from the global hostname, not one control plane's."""
+        docs = render_chart(
+            kube_version=kube_version,
+            baseDomain="cp01.example.com",
+            values=laminar_values({"global": {"controlPlaneHA": {"enabled": True, "globalBaseDomain": "example.com"}}}),
+            show_only=[LAMINAR_ENV_CONFIGMAP_TEMPLATE],
+        )
+        env = docs[0]["data"]["laminar.env"]
+
+        assert "laminar_remote_metadata__url=https://houston.example.com/v1/updates/laminar" in env
+        assert "cp01.example.com" not in env
+
+    @pytest.mark.parametrize("template,app_container", LAMINAR_DEPLOYMENTS)
+    def test_laminar_pods_roll_when_the_runtime_url_changes(self, kube_version, template, app_container):
+        """Test that both pods restart when the URLs in laminar.env change, since laminar reads it only at start."""
+
+        def env_checksum(base_domain):
+            docs = render_chart(
+                kube_version=kube_version,
+                baseDomain=base_domain,
+                values=laminar_values(),
+                show_only=[template],
+            )
+            return docs[0]["spec"]["template"]["metadata"]["annotations"]["checksum/laminar-env"]
+
+        assert env_checksum("one.example.com") != env_checksum("two.example.com")
+
     @pytest.mark.parametrize("plane_mode", ["unified", "data"])
     def test_laminar_apiserver_defaults_when_enabled(self, kube_version, plane_mode):
         """Test that laminar apiserver renders only when the plane is data or unified."""

@@ -134,6 +134,13 @@ laminar.env volumeMount (mounted read-only at /laminar.env).
 {{- end -}}
 
 {{/*
+Checksum of the laminar.env ConfigMap, so a changed setting rolls the pods.
+*/}}
+{{- define "laminar.envChecksum" -}}
+checksum/laminar-env: {{ include (print .Template.BasePath "/configmap.yaml") . | sha256sum }}
+{{- end -}}
+
+{{/*
 laminar.env volume.
 */}}
 {{- define "laminar.envVolume" -}}

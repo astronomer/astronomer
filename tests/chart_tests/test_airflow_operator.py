@@ -4,7 +4,7 @@ from subprocess import CalledProcessError
 import pytest
 
 from tests import git_root_dir, supported_k8s_versions
-from tests.utils import get_containers_by_name
+from tests.utils import get_containers_by_name, get_env_vars_dict
 from tests.utils.chart import render_chart
 
 
@@ -22,7 +22,7 @@ def _is_operator_doc(doc):
         return True
     if doc.get("kind") == "CustomResourceDefinition" and name.endswith(".airflow.apache.org"):
         return True
-    return any(marker in name for marker in ("airflow-operator", "aocm", "aom-config", "runtime-version-config"))
+    return any(marker in name for marker in ("airflow-operator", "aocm", "aom-config"))
 
 
 @pytest.mark.parametrize(
@@ -316,32 +316,69 @@ class TestAirflowOperator:
         assert "release-name-airflow-operator-mutating-webhook-configuration" == docs[0]["metadata"]["name"]
         assert "release-name-airflow-operator-validating-webhook-configuration" == docs[1]["metadata"]["name"]
 
-    def test_airflow_operator_airgap(self, kube_version):
-        """""Test Airflow Operator airgapped mode""" ""
-        runtime_releases_json = {
-            "runtimeVersions": {
-                "4.2.5": {"metadata": {"airflowVersion": "2.4.2", "channel": "stable", "releaseDate": "2023-01-15"}},
-                "5.0.0": {"metadata": {"airflowVersion": "2.5.0", "channel": "stable", "releaseDate": "2023-03-20"}},
-            }
-        }
+    @pytest.mark.parametrize("airgapped", [False, True])
+    def test_airflow_operator_reads_runtime_versions_from_houston(self, kube_version, airgapped):
+        """Test the manager reads the runtime list from Houston, with and without airgapped."""
         docs = render_chart(
             validate_objects=False,
             kube_version=kube_version,
             values={
+                "global": {"airflowOperator": {"enabled": True}},
+                "airflow-operator": {"airgapped": airgapped},
+            },
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        manager = get_containers_by_name(docs[0], include_init_containers=False)["manager"]
+        env = get_env_vars_dict(manager["env"])
+
+        assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
+        assert env["RUNTIME_METADATA_TTL"] == "1h"
+        assert ("--airgapped" in manager["args"]) == airgapped
+
+    def test_airflow_operator_runtime_url_follows_the_control_plane_ha_hostname(self, kube_version):
+        """Test a data plane under control plane HA reads the runtime list from the global hostname."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            baseDomain="cp01.example.com",
+            values={
                 "global": {
                     "airflowOperator": {"enabled": True},
+                    "plane": {"mode": "data"},
+                    "controlPlaneHA": {"enabled": True, "globalBaseDomain": "example.com"},
                 },
-                "airflow-operator": {"airgapped": True, "runtimeVersions": {"versionsJson": runtime_releases_json}},
             },
-            show_only=["charts/airflow-operator/templates/configmap/runtime-versions.yaml"],
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
         )
-        assert len(docs) == 1
-        doc = docs[0]
-        assert doc["apiVersion"] == "v1"
-        assert doc["data"]["versions.json"] == runtime_releases_json
-        assert doc["kind"] == "ConfigMap"
-        assert doc["metadata"]["name"] == "release-name-runtime-version-config"
-        assert doc["metadata"]["labels"]["tier"] == "operator"
+        manager = get_containers_by_name(docs[0], include_init_containers=False)["manager"]
+        env = get_env_vars_dict(manager["env"])
+
+        assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
+
+    def test_airflow_operator_runtime_versions_values_create_and_mount_nothing(self, kube_version):
+        """Test the retired runtimeVersions values still render, but no longer create or mount a ConfigMap."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={
+                "global": {"airflowOperator": {"enabled": True}},
+                "airflow-operator": {
+                    "airgapped": True,
+                    "runtimeVersions": {
+                        "configMapName": "my-runtime-versions",
+                        "versionsJson": {"runtimeVersions": {}},
+                    },
+                },
+            },
+        )
+        operator_docs = [doc for doc in docs if _is_operator_doc(doc)]
+        deployment = next(doc for doc in operator_docs if doc["kind"] == "Deployment")
+        pod_spec = deployment["spec"]["template"]["spec"]
+        manager = get_containers_by_name(deployment, include_init_containers=False)["manager"]
+
+        assert not [doc for doc in operator_docs if "runtime-version" in doc["metadata"]["name"]]
+        assert "my-runtime-versions" not in {v.get("configMap", {}).get("name") for v in pod_spec["volumes"]}
+        assert not [m for m in manager["volumeMounts"] if "astro-runtime" in m["mountPath"]]
 
     def test_airflow_operator_manager_defaults(self, kube_version):
         """Test Airflow Operator manager defaults"""
