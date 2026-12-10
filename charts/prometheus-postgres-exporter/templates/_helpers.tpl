@@ -32,11 +32,7 @@ Create chart name and version as used by the chart label.
 {{- end -}}
 
 {{ define "prometheus-postgres-exporter.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-postgres-exporter:{{ .Values.image.tag }}
-{{- else -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.image "name" "ap-postgres-exporter") -}}
 {{- end }}
 
 {{/*

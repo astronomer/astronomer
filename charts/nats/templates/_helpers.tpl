@@ -23,35 +23,19 @@ Return the NATS cluster routes.
 {{- end }}
 
 {{ define "nats-exporter.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-nats-exporter:{{ .Values.images.exporter.tag }}
-{{- else -}}
-{{ .Values.images.exporter.repository }}:{{ .Values.images.exporter.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.exporter "name" "ap-nats-exporter") -}}
 {{- end }}
 
 {{ define "nats.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-nats-server:{{ .Values.images.nats.tag }}
-{{- else -}}
-{{ .Values.images.nats.repository }}:{{ .Values.images.nats.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.nats "name" "ap-nats-server") -}}
 {{- end }}
 
 {{ define "nats.init.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-base:{{ .Values.images.init.tag }}
-{{- else -}}
-{{ .Values.images.init.repository }}:{{ .Values.images.init.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.init "name" "ap-base") -}}
 {{- end }}
 
 {{ define "dbBootstrapper.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-db-bootstrapper:{{ .Values.images.dbBootstrapper.tag }}
-{{- else -}}
-{{ .Values.images.dbBootstrapper.repository }}:{{ .Values.images.dbBootstrapper.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.dbBootstrapper "name" "ap-db-bootstrapper") -}}
 {{- end }}
 
 {{/*

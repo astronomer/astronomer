@@ -1,5 +1,8 @@
+import subprocess
+
 import jmespath
 import pytest
+import yaml
 
 from tests.utils.chart import render_chart
 
@@ -111,3 +114,110 @@ def test_private_registry_repository_image_pull_secret(image_pull_secrets):
     specified."""
     assert image_pull_secrets is not None
     assert {"name": "bob-the-registry-secret"} in image_pull_secrets
+
+
+PRIVATE_REGISTRY = "reg.example.com/astronomer"
+
+# (values override, template that renders the image, expected image prefix)
+IMAGE_OVERRIDES = [
+    pytest.param(
+        {"astronomer": {"images": {"houston": {"repository": "my.reg:5000/team/houston"}}}},
+        "charts/astronomer/templates/houston/api/houston-deployment.yaml",
+        "my.reg:5000/team/houston:",
+        id="houston",
+    ),
+    pytest.param(
+        {"astronomer": {"images": {"commander": {"repository": "my.reg/commander"}}}},
+        "charts/astronomer/templates/commander/commander-deployment.yaml",
+        "my.reg/commander:",
+        id="commander",
+    ),
+    pytest.param(
+        {"nginx": {"images": {"nginx": {"repository": "my.reg/nginx"}}}},
+        "charts/nginx/templates/controlplane/nginx-cp-deployment.yaml",
+        "my.reg/nginx:",
+        id="nginx",
+    ),
+]
+
+
+@pytest.mark.parametrize("override,template,expected_prefix", IMAGE_OVERRIDES)
+def test_private_registry_honours_per_image_repository_override(override, template, expected_prefix):
+    """PL-563: an explicit repository for one image wins over the private registry."""
+    values = {"global": {"privateRegistry": {"enabled": True, "repository": PRIVATE_REGISTRY}}, **override}
+    docs = render_chart(values=values, show_only=[template])
+    images = jmespath.search("[].spec.template.spec.containers[].image", docs)
+    assert any(image.startswith(expected_prefix) for image in images), images
+    # Other containers in the same pod still come from the private registry.
+    assert all(image.startswith((expected_prefix, PRIVATE_REGISTRY)) for image in images), images
+
+
+def test_private_registry_override_leaves_other_images_on_private_registry():
+    docs = render_chart(
+        values={
+            "global": {"privateRegistry": {"enabled": True, "repository": PRIVATE_REGISTRY}},
+            "astronomer": {"images": {"houston": {"repository": "my.reg/houston"}}},
+        }
+    )
+    images = [
+        image
+        for doc in docs
+        for image in (jmespath.search("spec.template.spec.containers[*].image", doc) or [])
+        if not image.startswith("my.reg/houston:")
+    ]
+    assert images
+    assert all(image.startswith(f"{PRIVATE_REGISTRY}/") for image in images), [
+        image for image in images if not image.startswith(f"{PRIVATE_REGISTRY}/")
+    ]
+
+
+def test_private_registry_trailing_slash_does_not_double_up():
+    docs = render_chart(
+        values={"global": {"privateRegistry": {"enabled": True, "repository": f"{PRIVATE_REGISTRY}/"}}},
+        show_only=["charts/astronomer/templates/houston/api/houston-deployment.yaml"],
+    )
+    images = jmespath.search("[].spec.template.spec.containers[].image", docs)
+    assert images
+    assert not any("//" in image for image in images), images
+
+
+def test_houston_config_image_repository_keeps_registry_port():
+    """The Houston configmap used to split image strings on ':', which cut a registry port off."""
+    docs = render_chart(
+        values={
+            "global": {
+                "privateRegistry": {"enabled": True, "repository": "reg.example.com:5000/astronomer"},
+                "authSidecar": {"enabled": True},
+                "deployMechanisms": {"dagOnlyDeployment": {"enabled": True, "tag": "1.2.3"}},
+            }
+        },
+        show_only=["charts/astronomer/templates/houston/houston-configmap.yaml"],
+    )
+    prod = yaml.safe_load(docs[0]["data"]["production.yaml"])
+    sidecar = prod["deployments"]["authSideCar"]
+    assert sidecar["repository"] == "reg.example.com:5000/astronomer/ap-auth-sidecar"
+    dag_server = prod["deployments"]["dagDeploy"]["images"]["dagServer"]
+    assert dag_server == {"repository": "reg.example.com:5000/astronomer/ap-dag-deploy", "tag": "1.2.3"}
+
+
+def test_dag_deploy_repository_override_with_private_registry():
+    docs = render_chart(
+        values={
+            "global": {
+                "privateRegistry": {"enabled": True, "repository": PRIVATE_REGISTRY},
+                "deployMechanisms": {"dagOnlyDeployment": {"enabled": True, "repository": "my.reg/dag-deploy"}},
+            }
+        },
+        show_only=["charts/astronomer/templates/houston/houston-configmap.yaml"],
+    )
+    prod = yaml.safe_load(docs[0]["data"]["production.yaml"])
+    assert prod["deployments"]["dagDeploy"]["images"]["dagServer"]["repository"] == "my.reg/dag-deploy"
+
+
+def test_empty_image_tag_fails_render():
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_chart(
+            values={"astronomer": {"images": {"houston": {"tag": ""}}}},
+            show_only=["charts/astronomer/templates/houston/api/houston-deployment.yaml"],
+        )
+    assert "an image tag is required for ap-houston-api" in error.value.stderr.decode()

@@ -72,11 +72,7 @@ Allow the release namespace to be overridden for multi-namespace deployments in 
 Docker repository name
 */}}
 {{ define "image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-node-exporter:{{ .Values.image.tag }}
-{{- else -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.image "name" "ap-node-exporter") -}}
 {{- end }}
 
 

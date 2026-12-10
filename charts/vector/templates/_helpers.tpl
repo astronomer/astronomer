@@ -72,11 +72,7 @@ imagePullSecrets:
 {{- end -}}
 
 {{ define "vector.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-vector:{{ .Values.vector.image.tag }}
-{{- else -}}
-{{ .Values.vector.image.repository }}:{{ .Values.vector.image.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.vector.image "name" "ap-vector") -}}
 {{- end }}
 
 {{/*

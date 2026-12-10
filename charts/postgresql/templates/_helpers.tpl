@@ -55,11 +55,11 @@ Create chart name and version as used by the chart label.
 Return the proper PostgreSQL image name
 */}}
 {{- define "postgresql.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-postgresql:{{ .Values.image.tag }}
-{{- else -}}
-{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}
-{{- end }}
+{{- $repository := .Values.image.repository -}}
+{{- if .Values.image.registry -}}
+{{- $repository = printf "%s/%s" .Values.image.registry .Values.image.repository -}}
+{{- end -}}
+{{- include "astronomer.image" (dict "global" .Values.global "image" (dict "repository" $repository "tag" .Values.image.tag) "name" "ap-postgresql") -}}
 {{- end }}
 
 {{/*

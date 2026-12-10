@@ -35,11 +35,7 @@ default
 Laminar container image.
 */}}
 {{- define "laminar.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-laminar:{{ .Values.images.laminar.tag }}
-{{- else -}}
-{{ .Values.images.laminar.repository }}:{{ .Values.images.laminar.tag }}
-{{- end -}}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.laminar "name" "ap-laminar") -}}
 {{- end -}}
 
 {{/*
@@ -144,11 +140,7 @@ laminar.env volume.
 
 
 {{ define "dbBootstrapper.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-db-bootstrapper:{{ .Values.images.dbBootstrapper.tag }}
-{{- else -}}
-{{ .Values.images.dbBootstrapper.repository }}:{{ .Values.images.dbBootstrapper.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.dbBootstrapper "name" "ap-db-bootstrapper") -}}
 {{- end }}
 
 {{ define "laminar.dbBootstrapper.dbName" -}}
