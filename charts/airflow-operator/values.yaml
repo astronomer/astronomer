@@ -16,13 +16,15 @@ certManager:
   enabled: true
 
 
-# Restrict the Airflow Operator to only send network requests to Kubernetes API, and read available astro-runtime versions from a local file instead of retrieving it dynamically online.
+# Restrict the Airflow Operator to network requests to the Kubernetes API and Houston, which
+# serves the list of available astro-runtime versions.
 airgapped: false
 
 # The distribution the Operator is running in, surfaced to the manager as the AIRFLOW_OPERATOR_ENVIRONMENT
 # env var. Valid values: "standalone", "apc", "astro", "local".
 environment: apc
 
+# Ignored. The operator reads the available astro-runtime versions from Houston.
 runtimeVersions:
   configMapName: ""
   versionsJson: ""

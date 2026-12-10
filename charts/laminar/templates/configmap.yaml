@@ -21,6 +21,8 @@ data:
     laminar_hypervisor__disabled_metrics_csv=""
     laminar_hypervisor__dry_run_healers_csv=CatatonicWorkerTerminator
     laminar_cluster_domain={{ include "global.clusterDomain" . }}
+    laminar_remote_metadata__url={{ include "houston.runtimeMetadataUrl" . }}/laminar
+    laminar_remote_metadata__runtime_versions_url={{ include "houston.runtimeMetadataUrl" . }}/astronomer-runtime
 {{- if eq (include "keda.workerScalingEnabled" .) "true" }}
     laminar_scaling__keda_namespace={{ include "keda.clusterObjectNamespace" . }}
     laminar_scaling__keda_metrics_service_account={{ include "keda.scalingIdentityName" . }}
