@@ -470,6 +470,26 @@ houston:
     livenessProbe: {}
     startupProbe: {}
 
+  # -- Delete auth proxy (BFF) session rows that expired long ago, in batches. Runs as a CronJob,
+  # only while the auth proxy is on (global.authProxy.enabled) on a control or unified plane.
+  cleanupSessions:
+    # -- Enable the cleanup CronJob
+    enabled: true
+
+    # -- When to run. Default is 01:17 every night, https://crontab.guru/#17_1_*_*_*
+    schedule: "17 1 * * *"
+
+    # -- Delete sessions whose absolute expiry is more than this many days in the past
+    olderThan: 7
+
+    # -- Rows deleted per batch, from 1 to 10000
+    batchSize: 1000
+
+    # -- Probes for the cleanup container. An unset startupProbe keeps the chart's no-op default.
+    readinessProbe: {}
+    livenessProbe: {}
+    startupProbe: {}
+
   # Check for Astronomer Platform Updates
   # This runs as a CronJob
   updateCheck:
@@ -619,6 +639,9 @@ authProxy:
 
   # -- Session lifetimes, rotation and cache TTL, rendered as `auth.sessions` into both the auth
   # proxy's and Houston's config so they agree. Unset lifetimes and rotation keep houston-api's defaults.
+  # Lifetimes are whole seconds, `ui` and `cli` each with `idle` and `absolute`. Activity extends
+  # `idle` at most once a minute, so the chart refuses an `idle` under 120 or greater than its
+  # `absolute`, either of which would stop the auth proxy at startup.
   sessions:
     # -- Seconds each auth proxy replica caches a session, and the cap Houston puts on the Airflow
     # ingress auth cache; bounds how long a revoked session keeps working. 0 turns caching off.
