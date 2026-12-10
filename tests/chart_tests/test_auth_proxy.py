@@ -512,9 +512,7 @@ AIRFLOW_SIDECARS_PEER = {
         "matchLabels": {"tier": "airflow"},
     },
 }
-MCP_SERVER_PEER = {
-    "podSelector": {"matchLabels": {"tier": "astronomer", "component": "mcp-server", "release": "release-name"}}
-}
+MCP_SERVER_PEER = {"podSelector": {"matchLabels": {"tier": "astronomer", "component": "mcp-server", "release": "release-name"}}}
 
 
 @pytest.mark.parametrize(
