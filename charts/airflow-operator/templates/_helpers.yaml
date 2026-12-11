@@ -35,11 +35,6 @@ service:
 # Declaring volumes for the Operator manager deployment, either use Certmanager-provided
 {{ define "manager.volumes" -}}
 {{ printf "\n" -}}
-{{- if and .Values.airgapped .Values.runtimeVersions.configMapName -}}
-- name: versions
-  configMap:
-    name: {{ .Values.runtimeVersions.configMapName }}
-{{- end }}
 {{ if and .Values.certManager.enabled (not .Values.webhooks.useCustomTlsCerts) -}}
 - name: cert
   secret:
@@ -56,11 +51,6 @@ service:
 
 {{ define "manager.volumeMounts" -}}
 {{ printf "\n" -}}
-{{- if and .Values.airgapped .Values.runtimeVersions.configMapName -}}
-- mountPath: /etc/config/astro-runtime/metadata/versions.json
-  name: versions
-  subPath: versions.json
-{{- end }}
 {{ if and .Values.certManager.enabled (not .Values.webhooks.useCustomTlsCerts) -}}
 - mountPath: /tmp/k8s-webhook-server/serving-certs
   name: cert
@@ -109,6 +99,10 @@ service:
 {{- end }}
     - name: CLUSTER_DOMAIN
       value: {{ include "global.clusterDomain" . | quote }}
+    - name: RUNTIME_UPDATES_URL
+      value: {{ printf "%s/astronomer-runtime" (include "houston.runtimeMetadataUrl" .) | quote }}
+    - name: RUNTIME_METADATA_TTL
+      value: "1h"
 {{- if .Values.global.privateCaCerts }}
     - name: SSL_CERT_DIR
       value: {{ include "operator.privateCaDir" . }}
