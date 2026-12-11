@@ -239,6 +239,13 @@ per-CP fallback below is reached only when HA is disabled. Only meaningful on da
 {{- end -}}
 
 {{- /*
+Base URL of the runtime metadata Houston serves to data plane components.
+*/ -}}
+{{- define "houston.runtimeMetadataUrl" -}}
+https://houston.{{ include "houston.controlPlaneBaseDomain" . }}/v1/updates
+{{- end -}}
+
+{{- /*
 Common Helper template for control or unified mode
 */ -}}
 {{- define "astronomer.controlPlaneEnabled" -}}
