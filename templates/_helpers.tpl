@@ -246,6 +246,20 @@ https://houston.{{ include "houston.controlPlaneBaseDomain" . }}/v1/updates
 {{- end -}}
 
 {{- /*
+Issuer (base URL) of the agent tokens Houston signs.
+*/ -}}
+{{- define "houston.agentTokenIssuer" -}}
+https://houston.{{ include "houston.controlPlaneBaseDomain" . }}
+{{- end -}}
+
+{{- /*
+JWKS endpoint serving the public keys that verify Houston's agent tokens.
+*/ -}}
+{{- define "houston.agentTokenJwksUrl" -}}
+{{ include "houston.agentTokenIssuer" . }}/v2/.well-known/jwks.json
+{{- end -}}
+
+{{- /*
 Common Helper template for control or unified mode
 */ -}}
 {{- define "astronomer.controlPlaneEnabled" -}}
