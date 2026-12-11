@@ -253,7 +253,7 @@ refused, not passed over: in node-config's merge it replaces the whole object, a
 value beneath it from the lower layers.
 */ -}}
 {{- define "authProxy.validateSessions" -}}
-{{- $defaults := dict "ui" (dict "idle" 1800 "absolute" 43200) "cli" (dict "idle" 28800 "absolute" 43200) "cacheTTL" 10 -}}
+{{- $defaults := dict "ui" (dict "idle" 1800 "absolute" 43200) "cli" (dict "idle" 28800 "absolute" 43200) "cacheTTL" 10 "socketCheckInterval" 30 -}}
 {{- $config := .Values.authProxy.config -}}
 {{- $sessions := .Values.authProxy.sessions -}}
 {{- $layers := list
@@ -263,7 +263,7 @@ value beneath it from the lower layers.
 -}}
 {{- $resolved := dict -}}
 {{- $problems := list -}}
-{{- range $key := list "ui.idle" "ui.absolute" "cli.idle" "cli.absolute" "cacheTTL" -}}
+{{- range $key := list "ui.idle" "ui.absolute" "cli.idle" "cli.absolute" "cacheTTL" "socketCheckInterval" -}}
   {{- $done := false -}}
   {{- range $layer := $layers -}}
     {{- if and (not $done) $layer.present -}}
@@ -322,6 +322,12 @@ value beneath it from the lower layers.
   {{- $cacheTTL := index $resolved "cacheTTL" -}}
   {{- if not (and (include "authProxy.isInteger" $cacheTTL.value) (ge (int64 $cacheTTL.value) 0)) -}}
     {{- $problems = append $problems (printf "%s must be an integer of 0 or more (seconds)" $cacheTTL.name) -}}
+  {{- end -}}
+{{- end -}}
+{{- if hasKey $resolved "socketCheckInterval" -}}
+  {{- $socketCheckInterval := index $resolved "socketCheckInterval" -}}
+  {{- if not (and (include "authProxy.isInteger" $socketCheckInterval.value) (gt (int64 $socketCheckInterval.value) 0)) -}}
+    {{- $problems = append $problems (printf "%s must be a positive integer (seconds)" $socketCheckInterval.name) -}}
   {{- end -}}
 {{- end -}}
 {{- if $problems -}}

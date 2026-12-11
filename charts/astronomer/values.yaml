@@ -646,6 +646,10 @@ authProxy:
     # -- Seconds each auth proxy replica caches a session, and the cap Houston puts on the Airflow
     # ingress auth cache; bounds how long a revoked session keeps working. 0 turns caching off.
     cacheTTL: 10
+    # -- Seconds between each auth proxy replica's re-check of the sessions behind its open
+    # WebSockets, in one database query. A session revoked or expired elsewhere has its sockets
+    # closed within this interval.
+    socketCheckInterval: 30
 
   # -- Overrides applied over the config the chart generates
   config: {}
