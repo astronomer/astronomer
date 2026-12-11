@@ -648,7 +648,7 @@ authProxy:
     cacheTTL: 10
     # -- Seconds between each auth proxy replica's re-check of the sessions behind its open
     # WebSockets, in one database query. A session revoked or expired elsewhere has its sockets
-    # closed within this interval.
+    # closed within this interval. At most 2147483, the longest interval Node's timers allow.
     socketCheckInterval: 30
 
   # -- Overrides applied over the config the chart generates

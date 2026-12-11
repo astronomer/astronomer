@@ -365,6 +365,7 @@ def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins(sess
 
 
 SOCKET_CHECK_INTERVAL_PROBLEM = "socketCheckInterval must be a positive integer (seconds)"
+SOCKET_CHECK_INTERVAL_TOO_LONG = "socketCheckInterval must be at most 2147483 seconds, the longest interval Node's timers allow"
 
 
 def session_values(sessions=None, overrides=None):
@@ -430,6 +431,8 @@ def session_values(sessions=None, overrides=None):
         (None, {"socketCheckInterval": -30}, [f"astronomer.authProxy.config.auth.sessions.{SOCKET_CHECK_INTERVAL_PROBLEM}"]),
         (None, {"socketCheckInterval": 2.5}, [f"astronomer.authProxy.config.auth.sessions.{SOCKET_CHECK_INTERVAL_PROBLEM}"]),
         (None, {"socketCheckInterval": "30s"}, [f"astronomer.authProxy.config.auth.sessions.{SOCKET_CHECK_INTERVAL_PROBLEM}"]),
+        ({"socketCheckInterval": 2147484}, None, [f"astronomer.authProxy.sessions.{SOCKET_CHECK_INTERVAL_TOO_LONG}"]),
+        (None, {"socketCheckInterval": 2592000}, [f"astronomer.authProxy.config.auth.sessions.{SOCKET_CHECK_INTERVAL_TOO_LONG}"]),
     ],
     ids=[
         "idle-over-default-absolute",
@@ -446,6 +449,8 @@ def session_values(sessions=None, overrides=None):
         "override-socket-check-interval-negative",
         "override-socket-check-interval-fraction",
         "override-socket-check-interval-string",
+        "socket-check-interval-over-timer-limit",
+        "override-socket-check-interval-over-timer-limit",
     ],
 )
 def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides, problems):
@@ -466,6 +471,7 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
         ({"ui": False}, {"ui": {"idle": 900, "absolute": 3600}}),
         ({"socketCheckInterval": 1}, None),
         ({"socketCheckInterval": 86400}, None),
+        ({"socketCheckInterval": 2147483}, None),
         ({"socketCheckInterval": 0}, {"socketCheckInterval": 60}),
     ],
     ids=[
@@ -476,6 +482,7 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
         "override-replaces-a-non-map",
         "shortest-socket-check-interval",
         "long-socket-check-interval",
+        "longest-socket-check-interval",
         "override-replaces-socket-check-interval",
     ],
 )
