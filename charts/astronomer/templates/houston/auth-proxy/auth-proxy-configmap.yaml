@@ -2,6 +2,7 @@
 ## Astronomer Auth Proxy ConfigMap ##
 #####################################
 {{- if eq (include "authProxy.enabled" .) "true" }}
+{{- $_ := include "authProxy.validateSessions" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -70,6 +70,7 @@ ALL_CRONJOBS = {
         "cleanupClusterAudits": {"enabled": True},
         "cleanupDeployRevisions": {"enabled": True},
         "cleanupDeployments": {"enabled": True},
+        "cleanupSessions": {"enabled": True},
         "syncDataplaneClusters": {"enabled": True},
     },
     "navigator": {"enabled": True},
@@ -195,10 +196,10 @@ class TestSecretsFromFilesEnabled:
     def test_every_workload_opts_in_and_mounts_its_secrets(self):
         docs = render_chart(kube_version=newest_supported_kube_version, values=with_secrets_from_files())
 
-        # API, worker, two helm hooks, nine cronjobs, navigator and dp-link. The
+        # API, worker, two helm hooks, ten cronjobs, navigator and dp-link. The
         # CP-HA-only houston-cp-refresh hook is covered by its own test below.
         workloads = list(houston_family_pod_specs(docs))
-        assert len(workloads) >= 15, f"expected the whole houston family, only rendered {len(workloads)}"
+        assert len(workloads) >= 16, f"expected the whole houston family, only rendered {len(workloads)}"
 
         for name, spec in workloads:
             volumes = {v["name"]: v for v in spec.get("volumes") or []}
@@ -1095,7 +1096,7 @@ class TestAwsproxyPreamble:
 
 SENTINEL = "__ASTRONOMER_NOT_BOOTSTRAPPED__"
 
-# The nine houston CronJobs. No bootstrapper runs in their pods, but on a fresh
+# The ten houston CronJobs. No bootstrapper runs in their pods, but on a fresh
 # install one can be scheduled before another pod's houston-bootstrapper has
 # replaced the sentinel in houston-backend, so they are gated too.
 HOUSTON_CRONJOBS = {
@@ -1104,6 +1105,7 @@ HOUSTON_CRONJOBS = {
     "release-name-houston-cleanup-cluster-audits",
     "release-name-houston-cleanup-deploy-revisions",
     "release-name-houston-cleanup-deployments",
+    "release-name-houston-cleanup-sessions",
     "release-name-houston-cleanup-task-usage-data",
     "release-name-houston-populate-daily-task-metrics",
     "release-name-houston-populate-hourly-ta-metrics",
@@ -1312,6 +1314,18 @@ class TestWaitForSecretGate:
         docs = render_chart(kube_version=newest_supported_kube_version, values=full_feature_values(enabled=False))
         for name, spec in pod_specs(docs):
             names = [c["name"] for c in spec.get("initContainers") or []]
+            if name == "release-name-dp-link":
+                gate = next((c for c in spec["initContainers"] if c["name"] == "wait-for-secret"), None)
+                assert gate, f"{name}: env-mode gate missing"
+                assert gate["volumeMounts"] == [
+                    {"name": "dp-link-backend-secret", "mountPath": "/etc/astronomer/backend", "readOnly": True}
+                ], name
+                assert "/etc/astronomer/backend/DATABASE_URL" in gate["command"][-1], name
+                assert SENTINEL in gate["command"][-1], name
+                volume = next(v for v in spec["volumes"] if v["name"] == "dp-link-backend-secret")
+                assert volume["secret"]["secretName"] == "release-name-houston-backend", name
+                assert volume["secret"]["items"] == [{"key": "connection", "path": "DATABASE_URL"}], name
+                continue
             assert "wait-for-secret" not in names, name
 
 
@@ -3562,8 +3576,8 @@ def test_cp_id_is_a_file_in_every_houston_workload_under_ha():
 
     checked = 0
     for name, spec in houston_family_pod_specs(docs):
-        # The auth proxy gets only the database connection; CP_ID is not part of it.
-        if name == "release-name-houston-auth-proxy":
+        # These two get only the database connection; CP_ID is not part of it.
+        if name in {"release-name-houston-auth-proxy", "release-name-houston-cleanup-sessions"}:
             continue
         for container in spec["containers"]:
             env_vars = get_env_vars_dict(container.get("env") or [])
@@ -3880,6 +3894,10 @@ HOUSTON_LOADER_CONTAINERS = {
     ("release-name-houston-populate-hourly-ta-metrics", "populate-daily-task-metrics"),
     ("release-name-houston-sync-dataplane-clusters", "sync-dataplane-clusters"),
 }
+# The session cleanup job reads only Houston's database, so it gets that connection and none
+# of Houston's other secrets, CP_ID included.
+HOUSTON_DATABASE_ONLY_CONTAINERS = {("release-name-houston-cleanup-sessions", "cleanup")}
+HOUSTON_DATABASE_ONLY_REFS = {"DATABASE__CONNECTION", "DATABASE_URL"}
 HOUSTON_GATED_WORKLOADS = {
     "release-name-houston",
     "release-name-houston-worker",
@@ -3921,9 +3939,12 @@ SWITCH_MATRIX = {
     "houston": {
         "values": {"astronomer": {"houston": _switch(False)}},
         "refs": refs(HOUSTON_LOADER_CONTAINERS | WAIT_FOR_DB_CONTAINERS, HOUSTON_DB_REFS)
-        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS),
-        "stopped": HOUSTON_LOADER_CONTAINERS | {(w, "wait-for-secret") for w in HOUSTON_WAITING_WORKLOADS},
-        "volumes": {w: {"houston-secrets"} for w, _c in HOUSTON_LOADER_CONTAINERS}
+        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS)
+        | refs(HOUSTON_DATABASE_ONLY_CONTAINERS, HOUSTON_DATABASE_ONLY_REFS),
+        "stopped": HOUSTON_LOADER_CONTAINERS
+        | HOUSTON_DATABASE_ONLY_CONTAINERS
+        | {(w, "wait-for-secret") for w in HOUSTON_WAITING_WORKLOADS},
+        "volumes": {w: {"houston-secrets"} for w, _c in HOUSTON_LOADER_CONTAINERS | HOUSTON_DATABASE_ONLY_CONTAINERS}
         | {"release-name-houston": {"houston-secrets", "houston-registry-auth-secret"}},
         # Their ap-db-bootstrapper is still on, and needs the fsGroup for its own file.
         "keep_fs_group": HOUSTON_GATED_WORKLOADS,
@@ -4010,9 +4031,12 @@ SWITCH_MATRIX = {
         "plane": "control-ha",
         "values": {"astronomer": {"houston": _switch(False)}},
         "refs": refs(HA_HOUSTON_LOADER_CONTAINERS | HA_WAIT_FOR_DB_CONTAINERS, HOUSTON_DB_REFS | {"CP_ID"})
-        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS),
-        "stopped": HA_HOUSTON_LOADER_CONTAINERS | {(w, "wait-for-secret") for w in HA_HOUSTON_GATED_WORKLOADS | HOUSTON_CRONJOBS},
-        "volumes": {w: {"houston-secrets"} for w, _c in HA_HOUSTON_LOADER_CONTAINERS}
+        | refs({("release-name-houston", "houston")}, HOUSTON_API_ONLY_REFS)
+        | refs(HOUSTON_DATABASE_ONLY_CONTAINERS, HOUSTON_DATABASE_ONLY_REFS),
+        "stopped": HA_HOUSTON_LOADER_CONTAINERS
+        | HOUSTON_DATABASE_ONLY_CONTAINERS
+        | {(w, "wait-for-secret") for w in HA_HOUSTON_GATED_WORKLOADS | HOUSTON_CRONJOBS},
+        "volumes": {w: {"houston-secrets"} for w, _c in HA_HOUSTON_LOADER_CONTAINERS | HOUSTON_DATABASE_ONLY_CONTAINERS}
         | {"release-name-houston": {"houston-secrets", "houston-registry-auth-secret"}},
         "keep_fs_group": HA_HOUSTON_GATED_WORKLOADS,
     },

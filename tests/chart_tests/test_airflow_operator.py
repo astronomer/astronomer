@@ -4,7 +4,7 @@ from subprocess import CalledProcessError
 import pytest
 
 from tests import git_root_dir, supported_k8s_versions
-from tests.utils import get_containers_by_name
+from tests.utils import get_containers_by_name, get_env_vars_dict
 from tests.utils.chart import render_chart
 
 
@@ -22,7 +22,7 @@ def _is_operator_doc(doc):
         return True
     if doc.get("kind") == "CustomResourceDefinition" and name.endswith(".airflow.apache.org"):
         return True
-    return any(marker in name for marker in ("airflow-operator", "aocm", "aom-config", "runtime-version-config"))
+    return any(marker in name for marker in ("airflow-operator", "aocm", "aom-config"))
 
 
 @pytest.mark.parametrize(
@@ -316,32 +316,70 @@ class TestAirflowOperator:
         assert "release-name-airflow-operator-mutating-webhook-configuration" == docs[0]["metadata"]["name"]
         assert "release-name-airflow-operator-validating-webhook-configuration" == docs[1]["metadata"]["name"]
 
-    def test_airflow_operator_airgap(self, kube_version):
-        """""Test Airflow Operator airgapped mode""" ""
-        runtime_releases_json = {
-            "runtimeVersions": {
-                "4.2.5": {"metadata": {"airflowVersion": "2.4.2", "channel": "stable", "releaseDate": "2023-01-15"}},
-                "5.0.0": {"metadata": {"airflowVersion": "2.5.0", "channel": "stable", "releaseDate": "2023-03-20"}},
-            }
-        }
+    @pytest.mark.parametrize("airgapped", [False, True])
+    def test_airflow_operator_reads_runtime_versions_from_houston(self, kube_version, airgapped):
+        """Test the manager reads the runtime list from Houston, with and without airgapped."""
         docs = render_chart(
             validate_objects=False,
             kube_version=kube_version,
             values={
+                "global": {"airflowOperator": {"enabled": True}},
+                "airflow-operator": {"airgapped": airgapped},
+            },
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        manager = get_containers_by_name(docs[0], include_init_containers=False)["manager"]
+        env = get_env_vars_dict(manager["env"])
+
+        assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
+        assert env["RUNTIME_METADATA_TTL"] == "1h"
+        assert ("--airgapped" in manager["args"]) == airgapped
+
+    def test_airflow_operator_runtime_url_follows_the_control_plane_ha_hostname(self, kube_version):
+        """Test a data plane under control plane HA reads the runtime list from the global hostname."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            baseDomain="cp01.example.com",
+            values={
                 "global": {
                     "airflowOperator": {"enabled": True},
+                    "plane": {"mode": "data"},
+                    "controlPlaneHA": {"enabled": True, "globalBaseDomain": "example.com"},
                 },
-                "airflow-operator": {"airgapped": True, "runtimeVersions": {"versionsJson": runtime_releases_json}},
             },
-            show_only=["charts/airflow-operator/templates/configmap/runtime-versions.yaml"],
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
         )
-        assert len(docs) == 1
-        doc = docs[0]
-        assert doc["apiVersion"] == "v1"
-        assert doc["data"]["versions.json"] == runtime_releases_json
-        assert doc["kind"] == "ConfigMap"
-        assert doc["metadata"]["name"] == "release-name-runtime-version-config"
-        assert doc["metadata"]["labels"]["tier"] == "operator"
+        manager = get_containers_by_name(docs[0], include_init_containers=False)["manager"]
+        env = get_env_vars_dict(manager["env"])
+
+        assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
+
+    @pytest.mark.parametrize(
+        "runtime_versions",
+        [{"versionsJson": {"runtimeVersions": {}}}, {"configMapName": "my-runtime-versions"}],
+        ids=["inline-json", "existing-configmap"],
+    )
+    def test_airflow_operator_runtime_versions_values_create_and_mount_nothing(self, kube_version, runtime_versions):
+        """Test the retired runtimeVersions values still render, but no longer create or mount a ConfigMap."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={
+                "global": {"airflowOperator": {"enabled": True}},
+                "airflow-operator": {"airgapped": True, "runtimeVersions": runtime_versions},
+            },
+        )
+        operator_docs = [doc for doc in docs if _is_operator_doc(doc)]
+        deployment = next(doc for doc in operator_docs if doc["kind"] == "Deployment")
+        pod_spec = deployment["spec"]["template"]["spec"]
+        manager = get_containers_by_name(deployment, include_init_containers=False)["manager"]
+
+        assert not [doc for doc in operator_docs if doc["kind"] == "ConfigMap" and "runtime-version" in doc["metadata"]["name"]]
+        assert "versions" not in {v["name"] for v in pod_spec.get("volumes", [])}
+        assert "my-runtime-versions" not in {v.get("configMap", {}).get("name") for v in pod_spec.get("volumes", [])}
+        assert "/etc/config/astro-runtime/metadata/versions.json" not in {m["mountPath"] for m in manager.get("volumeMounts", [])}
+        assert not [m for m in manager["volumeMounts"] if "astro-runtime" in m["mountPath"]]
 
     def test_airflow_operator_manager_defaults(self, kube_version):
         """Test Airflow Operator manager defaults"""
@@ -400,6 +438,86 @@ class TestAirflowOperator:
         )
         webhook_services = [doc for doc in docs if "webhook" in doc.get("metadata", {}).get("name", "")]
         assert len(webhook_services) == 0
+
+    def test_airflow_operator_manager_trusts_private_ca(self, kube_version):
+        """The manager mounts every global.privateCaCerts secret and points SSL_CERT_DIR at them.
+
+        The manager fetches the runtime list from Houston, whose certificate may be signed by the
+        platform's private CA. SSL_CERT_DIR adds to the image's own CA bundle, so public CAs stay trusted.
+        """
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["private-root-ca", "other-ca"]}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        assert len(docs) == 1
+        pod_spec = docs[0]["spec"]["template"]["spec"]
+        manager = get_containers_by_name(docs[0])["manager"]
+
+        env = {e["name"]: e.get("value") for e in manager["env"]}
+        assert env["SSL_CERT_DIR"] == "/usr/local/share/ca-certificates"
+
+        mounts = {m["name"]: m for m in manager["volumeMounts"]}
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        for i, ca in enumerate(("private-root-ca", "other-ca")):
+            assert mounts[f"private-ca-{i}"] == {
+                "name": f"private-ca-{i}",
+                "mountPath": f"/usr/local/share/ca-certificates/{ca}.pem",
+                "subPath": "cert.pem",
+                "readOnly": True,
+            }
+            assert volumes[f"private-ca-{i}"] == {"name": f"private-ca-{i}", "secret": {"secretName": ca}}
+
+        # The webhook serving cert volume and mount are untouched.
+        assert "cert" in volumes
+        assert "cert" in mounts
+
+    def test_airflow_operator_manager_trusts_private_ca_with_custom_webhook_certs(self, kube_version):
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={
+                "global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["private-root-ca"]},
+                "airflow-operator": {
+                    "certManager": {"enabled": False},
+                    "webhooks": {
+                        "useCustomTlsCerts": True,
+                        "customCertsSecretName": "custom-certs-secret",
+                        "caBundle": "Y2E=",
+                    },
+                },
+            },
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        volumes = {v["name"] for v in docs[0]["spec"]["template"]["spec"]["volumes"]}
+        assert {"custom-certs", "private-ca-0"} <= volumes
+
+    def test_airflow_operator_private_ca_volumes_do_not_collide_with_manager_volumes(self, kube_version):
+        """A CA secret named like one of the manager's own volumes must not produce a duplicate volume name."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}, "privateCaCerts": ["cert", "custom-certs", "versions"]}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        pod_spec = docs[0]["spec"]["template"]["spec"]
+        names = [v["name"] for v in pod_spec["volumes"]]
+        assert len(names) == len(set(names))
+        mount_names = [m["name"] for m in get_containers_by_name(docs[0])["manager"]["volumeMounts"]]
+        assert len(mount_names) == len(set(mount_names))
+        assert set(mount_names) <= set(names)
+
+    def test_airflow_operator_manager_has_no_private_ca_by_default(self, kube_version):
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            values={"global": {"airflowOperator": {"enabled": True}}},
+            show_only=["charts/airflow-operator/templates/manager/controller-manager-deployment.yaml"],
+        )
+        manager = get_containers_by_name(docs[0])["manager"]
+        assert "SSL_CERT_DIR" not in {e["name"] for e in manager["env"]}
+        assert not any("ca-certificates" in m["mountPath"] for m in manager["volumeMounts"])
 
     def test_airflow_operator_manager_metrics_enabled(self, kube_version):
         """Test Airflow Operator manager with metrics endpoints enabled"""

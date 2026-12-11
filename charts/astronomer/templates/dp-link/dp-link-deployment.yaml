@@ -67,6 +67,8 @@ spec:
           resources: {{- toYaml .Values.dpLink.resources | nindent 12 }}
 {{- if $secretsFromFiles }}
 {{- include "astronomer.waitForSecretFile" (dict "ctx" $ "image" (include "houston.image" $) "pullPolicy" .Values.images.houston.pullPolicy "resources" .Values.dpLink.resources "volume" "dp-link-secrets" "path" "/etc/astronomer/secrets/DATABASE_URL") | nindent 8 }}
+{{- else }}
+{{- include "astronomer.waitForSecretFile" (dict "ctx" $ "image" (include "houston.image" $) "pullPolicy" .Values.images.houston.pullPolicy "resources" .Values.dpLink.resources "volume" "dp-link-backend-secret" "path" "/etc/astronomer/backend/DATABASE_URL") | nindent 8 }}
 {{- end }}
       containers:
         - name: dp-link
@@ -166,6 +168,15 @@ spec:
         {{- end }}
         {{- include "houston_volumes" . | nindent 8 }}
         {{- include "dp_link_secret_volumes" . | nindent 8 }}
+        {{- if not $secretsFromFiles }}
+        - name: dp-link-backend-secret
+          secret:
+            secretName: {{ template "houston.backendSecret" . }}
+            defaultMode: 0444
+            items:
+              - key: connection
+                path: DATABASE_URL
+        {{- end }}
         {{- include "custom_ca_volumes" . | indent 8 }}
 
 {{- end }}

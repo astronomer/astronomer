@@ -230,6 +230,105 @@ AUTH_PROXY_SESSION_SECRET_KEY
         path: AUTH_PROXY_PREVIOUS_TOKEN
 {{- end -}}
 
+{{- /* "true" when the value is a whole number, whether it came from a values file or --set. */ -}}
+{{- define "authProxy.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) -}}
+true
+{{- else if kindIs "float64" . -}}
+{{- if eq . (floor .) -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Fails the render on session settings that would stop the auth proxy at startup, with the rules
+houston-api applies in src/bff/sessions/config.js. Each value is taken from the first of these that
+sets it, the order in which the auth proxy layers its config: authProxy.config, authProxy.sessions
+(rendered only when non-empty), then houston-api's default. The defaults mirror auth.sessions in
+houston-api's config/default.yaml; keep them in step. Activity extends idle at most once a minute,
+so idle needs at least 120 seconds, houston-api's MIN_IDLE_SECONDS. Rotation and anything else
+houston-api doesn't validate yet are left alone.
+
+A setting that is there but is not a map where the path needs one (auth.sessions.ui: false) is
+refused, not passed over: in node-config's merge it replaces the whole object, and with it every
+value beneath it from the lower layers.
+*/ -}}
+{{- define "authProxy.validateSessions" -}}
+{{- $defaults := dict "ui" (dict "idle" 1800 "absolute" 43200) "cli" (dict "idle" 28800 "absolute" 43200) "cacheTTL" 10 -}}
+{{- $config := .Values.authProxy.config -}}
+{{- $sessions := .Values.authProxy.sessions -}}
+{{- $layers := list
+  (dict "root" "astronomer.authProxy.config" "label" "astronomer.authProxy.config." "present" (not (kindIs "invalid" $config)) "values" $config "prefix" (list "auth" "sessions"))
+  (dict "root" "astronomer.authProxy.sessions" "label" "astronomer.authProxy.sessions." "present" (not (empty $sessions)) "values" $sessions "prefix" (list))
+  (dict "root" "houston-api's default" "label" "houston-api's default " "present" true "values" $defaults "prefix" (list))
+-}}
+{{- $resolved := dict -}}
+{{- $problems := list -}}
+{{- range $key := list "ui.idle" "ui.absolute" "cli.idle" "cli.absolute" "cacheTTL" -}}
+  {{- $done := false -}}
+  {{- range $layer := $layers -}}
+    {{- if and (not $done) $layer.present -}}
+      {{- $node := $layer.values -}}
+      {{- $name := $layer.root -}}
+      {{- $walked := list -}}
+      {{- $found := true -}}
+      {{- range $part := concat $layer.prefix (splitList "." $key) -}}
+        {{- if $found -}}
+          {{- if not (kindIs "map" $node) -}}
+            {{- $problems = append $problems (printf "%s must be a map" $name) -}}
+            {{- $found = false -}}
+            {{- $done = true -}}
+          {{- else if hasKey $node $part -}}
+            {{- $node = index $node $part -}}
+            {{- $walked = append $walked $part -}}
+            {{- $name = printf "%s%s" $layer.label (join "." $walked) -}}
+          {{- else -}}
+            {{- $found = false -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if $found -}}
+        {{- $_ := set $resolved $key (dict "value" $node "name" $name) -}}
+        {{- $done = true -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- /* A setting that is not in $resolved already has its problem listed. */ -}}
+{{- range $client := list "ui" "cli" -}}
+  {{- $valid := true -}}
+  {{- range $setting := list "idle" "absolute" -}}
+    {{- $key := printf "%s.%s" $client $setting -}}
+    {{- if not (hasKey $resolved $key) -}}
+      {{- $valid = false -}}
+    {{- else -}}
+      {{- $entry := index $resolved $key -}}
+      {{- if not (and (include "authProxy.isInteger" $entry.value) (gt (int64 $entry.value) 0)) -}}
+        {{- $problems = append $problems (printf "%s must be a positive integer (seconds)" $entry.name) -}}
+        {{- $valid = false -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $valid -}}
+    {{- $idle := index $resolved (printf "%s.idle" $client) -}}
+    {{- $absolute := index $resolved (printf "%s.absolute" $client) -}}
+    {{- if lt (int64 $idle.value) 120 -}}
+      {{- $problems = append $problems (printf "%s (%d) must be at least 120 seconds, because activity extends it at most once a minute" $idle.name (int64 $idle.value)) -}}
+    {{- else if gt (int64 $idle.value) (int64 $absolute.value) -}}
+      {{- $problems = append $problems (printf "%s (%d) must not be greater than %s (%d)" $idle.name (int64 $idle.value) $absolute.name (int64 $absolute.value)) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if hasKey $resolved "cacheTTL" -}}
+  {{- $cacheTTL := index $resolved "cacheTTL" -}}
+  {{- if not (and (include "authProxy.isInteger" $cacheTTL.value) (ge (int64 $cacheTTL.value) 0)) -}}
+    {{- $problems = append $problems (printf "%s must be an integer of 0 or more (seconds)" $cacheTTL.name) -}}
+  {{- end -}}
+{{- end -}}
+{{- if $problems -}}
+  {{- fail (printf "the auth proxy would refuse to start: %s" (join "; " (uniq $problems))) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "houston.helmDomainConfig" -}}
 baseDomain: {{ .Values.global.baseDomain }}
 {{- if .Values.global.controlPlaneHA.enabled }}
@@ -1032,6 +1131,15 @@ loader's default directory rather than behind a <VAR>_FILE path.
 {{- include "houston.secretsVolume" (dict "ctx" . "authProxyProof" false) }}
 {{- end }}
 
+{{/*
+The same volume holding only Houston's own database connection, as
+DATABASE__CONNECTION and DATABASE_URL, for a pod that reads nothing else of
+Houston's. Paired with houston_secret_volume_mounts.
+*/}}
+{{- define "houston_database_secret_volumes" }}
+{{- include "houston.secretsVolume" (dict "ctx" . "authProxyProof" false "databaseOnly" true) }}
+{{- end }}
+
 {{- define "houston.secretsVolume" }}
 {{- $ctx := .ctx }}
 {{- if eq "true" (include "secretsFromFiles.enabled" (dict "ctx" $ctx "component" $ctx.Values.houston "key" "astronomer.houston")) }}
@@ -1046,6 +1154,7 @@ loader's default directory rather than behind a <VAR>_FILE path.
               path: DATABASE__CONNECTION
             - key: connection
               path: DATABASE_URL
+      {{- if not .databaseOnly }}
       {{- if not ((($ctx.Values.houston.config.deployments).database).connection) }}
       - secret:
           name: {{ template "houston.airflowBackendSecret" $ctx }}
@@ -1065,6 +1174,7 @@ loader's default directory rather than behind a <VAR>_FILE path.
       {{- end }}
       {{- if .authProxyProof }}
       {{- include "authProxy.houstonProofSecretSources" $ctx | nindent 6 }}
+      {{- end }}
       {{- end }}
 {{- end }}
 {{- end }}

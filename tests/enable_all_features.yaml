@@ -33,6 +33,8 @@ astronomer:
       enabled: true
     cleanupDeployments:
       enabled: true
+    cleanupSessions:
+      enabled: true
     updateCheck:
       enabled: true
     updateRuntimeCheck:

@@ -9,14 +9,32 @@ service:
   path: '{{ .path }}'
 {{- end }}
 
+
+{{ define "operator.privateCaDir" }}/usr/local/share/ca-certificates{{ end }}
+
+{{/* Volume names are generated, not taken from the secret name: a secret named "cert", "versions" or
+     "custom-certs" would otherwise collide with the manager's own volumes, and secret names may contain dots,
+     which are not valid in volume names. */}}
+{{ define "operator.privateCaVolumes" -}}
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
+  secret:
+    secretName: {{ $ca }}
+{{- end }}
+{{- end }}
+
+{{ define "operator.privateCaVolumeMounts" -}}
+{{- range $i, $ca := .Values.global.privateCaCerts }}
+- name: private-ca-{{ $i }}
+  mountPath: {{ include "operator.privateCaDir" $ }}/{{ $ca }}.pem
+  subPath: cert.pem
+  readOnly: true
+{{- end }}
+{{- end }}
+
 # Declaring volumes for the Operator manager deployment, either use Certmanager-provided
 {{ define "manager.volumes" -}}
 {{ printf "\n" -}}
-{{- if and .Values.airgapped .Values.runtimeVersions.configMapName -}}
-- name: versions
-  configMap:
-    name: {{ .Values.runtimeVersions.configMapName }}
-{{- end }}
 {{ if and .Values.certManager.enabled (not .Values.webhooks.useCustomTlsCerts) -}}
 - name: cert
   secret:
@@ -28,15 +46,11 @@ service:
     defaultMode: 420
     secretName: {{ .Values.webhooks.customCertsSecretName }}
 {{- end -}}
+{{- include "operator.privateCaVolumes" . }}
 {{- end }}
 
 {{ define "manager.volumeMounts" -}}
 {{ printf "\n" -}}
-{{- if and .Values.airgapped .Values.runtimeVersions.configMapName -}}
-- mountPath: /etc/config/astro-runtime/metadata/versions.json
-  name: versions
-  subPath: versions.json
-{{- end }}
 {{ if and .Values.certManager.enabled (not .Values.webhooks.useCustomTlsCerts) -}}
 - mountPath: /tmp/k8s-webhook-server/serving-certs
   name: cert
@@ -46,6 +60,7 @@ service:
   name: custom-certs
   readOnly: true
 {{- end -}}
+{{- include "operator.privateCaVolumeMounts" . }}
 {{- end }}
 
 {{ define "manager.args" -}}
@@ -84,6 +99,14 @@ service:
 {{- end }}
     - name: CLUSTER_DOMAIN
       value: {{ include "global.clusterDomain" . | quote }}
+    - name: RUNTIME_UPDATES_URL
+      value: {{ printf "%s/astronomer-runtime" (include "houston.runtimeMetadataUrl" .) | quote }}
+    - name: RUNTIME_METADATA_TTL
+      value: "1h"
+{{- if .Values.global.privateCaCerts }}
+    - name: SSL_CERT_DIR
+      value: {{ include "operator.privateCaDir" . }}
+{{- end }}
 {{- range $i, $config := .Values.manager.env }}
     - name: {{ $config.name }}
       value: {{ $config.value | quote }}
