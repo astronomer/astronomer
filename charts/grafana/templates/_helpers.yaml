@@ -23,19 +23,11 @@ Create chart name and version as used by the chart label.
 {{- end -}}
 
 {{ define "grafana.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-grafana:{{ .Values.images.grafana.tag }}
-{{- else -}}
-{{ .Values.images.grafana.repository }}:{{ .Values.images.grafana.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.grafana "name" "ap-grafana") -}}
 {{- end }}
 
 {{ define "grafana.bootstrapper.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-db-bootstrapper:{{ .Values.images.dbBootstrapper.tag }}
-{{- else -}}
-{{ .Values.images.dbBootstrapper.repository }}:{{ .Values.images.dbBootstrapper.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.dbBootstrapper "name" "ap-db-bootstrapper") -}}
 {{- end }}
 
 {{ define "grafana.url" -}}

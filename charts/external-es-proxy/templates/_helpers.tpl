@@ -92,20 +92,12 @@ imagePullSecrets:
 
 
 {{ define "esproxy.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-openresty:{{ .Values.images.esproxy.tag }}
-{{- else -}}
-{{ .Values.images.esproxy.repository}}:{{ .Values.images.esproxy.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.esproxy "name" "ap-openresty") -}}
 {{- end }}
 
 
 {{ define "awsesproxy.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-awsesproxy:{{ .Values.images.awsproxy.tag }}
-{{- else -}}
-{{ .Values.images.awsproxy.repository }}:{{ .Values.images.awsproxy.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.awsproxy "name" "ap-awsesproxy") -}}
 {{- end }}
 
 

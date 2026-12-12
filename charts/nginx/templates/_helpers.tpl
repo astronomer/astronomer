@@ -39,19 +39,11 @@ Shared by the headers ConfigMap's name and the controller's add-headers setting 
 {{- end -}}
 
 {{ define "nginx.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-nginx:{{ .Values.images.nginx.tag }}
-{{- else -}}
-{{ .Values.images.nginx.repository }}:{{ .Values.images.nginx.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.nginx "name" "ap-nginx") -}}
 {{- end }}
 
 {{ define "nginx.defaultBackend.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-default-backend:{{ .Values.images.defaultBackend.tag }}
-{{- else -}}
-{{ .Values.images.defaultBackend.repository }}:{{ .Values.images.defaultBackend.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.defaultBackend "name" "ap-default-backend") -}}
 {{- end }}
 
 {{ define "nginx.ingress.class" -}}

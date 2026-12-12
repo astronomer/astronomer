@@ -31,36 +31,20 @@ Create chart name and version as used by the chart label.
 {{- end -}}
 
 {{ define "prometheus.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-prometheus:{{ .Values.images.prometheus.tag }}
-{{- else -}}
-{{ .Values.images.prometheus.repository }}:{{ .Values.images.prometheus.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.prometheus "name" "ap-prometheus") -}}
 {{- end }}
 
 
 {{ define "configReloader.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-configmap-reloader:{{ .Values.images.configReloader.tag }}
-{{- else -}}
-{{ .Values.images.configReloader.repository }}:{{ .Values.images.configReloader.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.configReloader "name" "ap-configmap-reloader") -}}
 {{- end }}
 
 {{ define "filesdReloader.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-kuiper-reloader:{{ .Values.images.filesdReloader.tag }}
-{{- else -}}
-{{ .Values.images.filesdReloader.repository }}:{{ .Values.images.filesdReloader.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.filesdReloader "name" "ap-kuiper-reloader") -}}
 {{- end }}
 
 {{ define "prometheus.init.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-init:{{ .Values.images.init.tag }}
-{{- else -}}
-{{ .Values.images.init.repository }}:{{ .Values.images.init.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.init "name" "ap-init") -}}
 {{- end }}
 
 {{ define "prometheus.federationAuthSecret" -}}
@@ -184,11 +168,7 @@ imagePullSecrets:
 {{- end }}
 
 {{ define "promproxy.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-openresty:{{ .Values.images.promproxy.tag }}
-{{- else -}}
-{{ .Values.images.promproxy.repository}}:{{ .Values.images.promproxy.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.promproxy "name" "ap-openresty") -}}
 {{- end }}
 
 {{- define "prometheus.hostAliases" -}}

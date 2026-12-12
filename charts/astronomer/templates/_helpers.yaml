@@ -9,11 +9,7 @@
 {{- end }}
 
 {{ define "defaultXcomSidecarImage" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-init:{{ .Values.global.airflow.images.xcom.tag }}
-{{- else -}}
-{{ .Values.global.airflow.images.xcom.repository}}:{{ .Values.global.airflow.images.xcom.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.global.airflow.images.xcom "name" "ap-init") -}}
 {{- end }}
 
 {{- define "commander.metadata.namespaceLabels" -}}
@@ -33,51 +29,27 @@
 {{- end -}}
 
 {{ define "commander.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-commander:{{ .Values.images.commander.tag }}
-{{- else -}}
-{{ .Values.images.commander.repository }}:{{ .Values.images.commander.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.commander "name" "ap-commander") -}}
 {{- end }}
 
 {{ define "houston.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-houston-api:{{ .Values.images.houston.tag }}
-{{- else -}}
-{{ .Values.images.houston.repository }}:{{ .Values.images.houston.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.houston "name" "ap-houston-api") -}}
 {{- end }}
 
 {{ define "astroUI.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-astro-ui:{{ .Values.images.astroUI.tag }}
-{{- else -}}
-{{ .Values.images.astroUI.repository }}:{{ .Values.images.astroUI.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.astroUI "name" "ap-astro-ui") -}}
 {{- end }}
 
 {{ define "registry.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-registry:{{ .Values.images.registry.tag }}
-{{- else -}}
-{{ .Values.images.registry.repository }}:{{ .Values.images.registry.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.registry "name" "ap-registry") -}}
 {{- end }}
 
 {{ define "dbBootstrapper.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-db-bootstrapper:{{ .Values.images.dbBootstrapper.tag }}
-{{- else -}}
-{{ .Values.images.dbBootstrapper.repository }}:{{ .Values.images.dbBootstrapper.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.dbBootstrapper "name" "ap-db-bootstrapper") -}}
 {{- end }}
 
 {{ define "certgenerator.repository" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-certgenerator
-{{- else -}}
-{{ .Values.global.certgenerator.images.repository }}
-{{- end }}
+{{- include "astronomer.image.repository" (dict "global" .Values.global "image" .Values.global.certgenerator.images "name" "ap-certgenerator") -}}
 {{- end }}
 
 {{ define "houston.logging.loggingSidecar.image" -}}
@@ -85,11 +57,7 @@
 {{- $vector := $images.vector | default dict -}}
 {{- $repo := default "quay.io/astronomer/ap-vector" $vector.repository -}}
 {{- $tag := default "0.54.0" $vector.tag -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-vector:{{ $tag }}
-{{- else -}}
-{{ $repo }}:{{ $tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" (dict "repository" $repo "tag" $tag) "name" "ap-vector") -}}
 {{- end }}
 
 {{- define "houston.logging.loggingSidecar.validate" -}}
@@ -1558,11 +1526,7 @@ Returns the string "true" or "false" — compare with eq.
 {{- end }}
 
 {{ define "mcpServer.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-apc-mcp-server:{{ .Values.images.mcpServer.tag }}
-{{- else -}}
-{{ .Values.images.mcpServer.repository }}:{{ .Values.images.mcpServer.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.images.mcpServer "name" "ap-apc-mcp-server") -}}
 {{- end }}
 
 {{/*

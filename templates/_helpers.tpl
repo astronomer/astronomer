@@ -67,20 +67,51 @@ registry.{{ .Values.global.baseDomain }}
 {{- end -}}
 {{- end }}
 
-{{ define "dagOnlyDeployment.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-dag-deploy:{{ .Values.global.deployMechanisms.dagOnlyDeployment.tag }}
+{{/*
+Image repository for a platform component, honouring global.privateRegistry (PL-563).
+
+Call with a dict:
+  global - .Values.global
+  image  - the component's image values (a map with repository and tag), e.g. .Values.images.houston
+  name   - the image's name under the private registry, e.g. "ap-houston-api"
+
+Precedence:
+  1. A repository outside quay.io/astronomer/ is a custom override and is used as-is, so a single
+     image can point elsewhere while the private registry is enabled.
+  2. With global.privateRegistry.enabled: <global.privateRegistry.repository>/<name>. Any
+     quay.io/astronomer/ repository counts as a default here, including older image names carried
+     in upgraded values files, so air-gapped installs never fall back to the public registry.
+  3. Otherwise the configured repository, falling back to quay.io/astronomer/<name>.
+
+Every shipped default lives under quay.io/astronomer/; tests/chart_tests/test_private_registry.py
+fails if one stops doing so, because that image would then be treated as a custom override.
+*/}}
+{{- define "astronomer.image.repository" -}}
+{{- $default := printf "quay.io/astronomer/%s" .name -}}
+{{- $repository := (default dict .image).repository | default "" -}}
+{{- if and $repository (not (hasPrefix "quay.io/astronomer/" $repository)) -}}
+{{ $repository }}
+{{- else if .global.privateRegistry.enabled -}}
+{{ printf "%s/%s" (trimSuffix "/" (.global.privateRegistry.repository | default "" | toString)) .name }}
 {{- else -}}
-{{ .Values.global.deployMechanisms.dagOnlyDeployment.repository }}:{{ .Values.global.deployMechanisms.dagOnlyDeployment.tag }}
+{{ $repository | default $default }}
+{{- end -}}
 {{- end }}
+
+{{/*
+Full image reference (repository:tag) for a platform component; see astronomer.image.repository.
+The tag is required: an empty tag fails the render instead of producing an unpinned image.
+*/}}
+{{- define "astronomer.image" -}}
+{{ include "astronomer.image.repository" . }}:{{ required (printf "an image tag is required for %s" .name) (default dict .image).tag }}
+{{- end }}
+
+{{ define "dagOnlyDeployment.image" -}}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.global.deployMechanisms.dagOnlyDeployment "name" "ap-dag-deploy") -}}
 {{- end }}
 
 {{ define "authSidecar.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-auth-sidecar:{{ .Values.global.authSidecar.tag }}
-{{- else -}}
-{{ .Values.global.authSidecar.repository }}:{{ .Values.global.authSidecar.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.global.authSidecar "name" "ap-auth-sidecar") -}}
 {{- end }}
 
 {{/*
@@ -140,19 +171,11 @@ This is the pod-level counterpart of platform.containerSecurityContext.
 {{- end }}
 
 {{ define "loggingSidecar.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-vector:{{ .Values.global.logging.loggingSidecar.tag }}
-{{- else -}}
-{{ .Values.global.logging.loggingSidecar.repository }}:{{ .Values.global.logging.loggingSidecar.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.global.logging.loggingSidecar "name" "ap-vector") -}}
 {{- end }}
 
 {{ define "certCopier.image" -}}
-{{- if .Values.global.privateRegistry.enabled -}}
-{{ .Values.global.privateRegistry.repository }}/ap-db-bootstrapper:{{ .Values.global.privateCaCertsAddToHost.certCopier.tag }}
-{{- else -}}
-{{ .Values.global.privateCaCertsAddToHost.certCopier.repository }}:{{ .Values.global.privateCaCertsAddToHost.certCopier.tag }}
-{{- end }}
+{{- include "astronomer.image" (dict "global" .Values.global "image" .Values.global.privateCaCertsAddToHost.certCopier "name" "ap-db-bootstrapper") -}}
 {{- end }}
 
 {{/*

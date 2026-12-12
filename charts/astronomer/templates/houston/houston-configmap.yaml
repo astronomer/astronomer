@@ -167,12 +167,11 @@ data:
         {{- end }}
 
       {{- if .Values.global.authSidecar.enabled }}
-      {{- $authSidecar := include "authSidecar.image" . }}
       authSideCar:
         enabled: true
         ingressAllowedNamespaces: {{ default (list) .Values.global.authSidecar.ingressAllowedNamespaces | toJson }}
-        repository: {{ (splitList ":" $authSidecar ) | first }}
-        tag: {{ (splitList ":" $authSidecar ) | last }}
+        repository: {{ include "astronomer.image.repository" (dict "global" .Values.global "image" .Values.global.authSidecar "name" "ap-auth-sidecar") }}
+        tag: {{ required "an image tag is required for ap-auth-sidecar" .Values.global.authSidecar.tag }}
         port: {{ .Values.global.authSidecar.port }}
         pullPolicy: {{ .Values.global.authSidecar.pullPolicy }}
         {{- if .Values.global.authSidecar.securityContext}}
@@ -193,13 +192,12 @@ data:
       {{- end }}
 
       {{- if .Values.global.deployMechanisms.dagOnlyDeployment.enabled }}
-      {{- $dagOnlyDeployment := include "dagOnlyDeployment.image" . }}
       dagDeploy:
         enabled: {{ .Values.global.deployMechanisms.dagOnlyDeployment.enabled }}
         images:
           dagServer:
-            repository: {{ (splitList ":" $dagOnlyDeployment ) | first }}
-            tag: {{ (splitList ":" $dagOnlyDeployment ) | last }}
+            repository: {{ include "astronomer.image.repository" (dict "global" .Values.global "image" .Values.global.deployMechanisms.dagOnlyDeployment "name" "ap-dag-deploy") }}
+            tag: {{ required "an image tag is required for ap-dag-deploy" .Values.global.deployMechanisms.dagOnlyDeployment.tag }}
         {{- if .Values.global.deployMechanisms.dagOnlyDeployment.securityContexts }}
         securityContexts: {{- template "dagOnlyDeployment.securityContexts" . }}
         {{- end }}
