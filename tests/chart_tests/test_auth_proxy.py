@@ -35,7 +35,7 @@ EVERY_AUTH_PROXY_SETTING = {
     "replicas": 7,
     "prismaConnectionLimit": 9,
     "secretsFromFiles": {"enabled": True},
-    "sessions": {"cacheTTL": 0},
+    "sessions": {"cacheTTL": 0, "socketCheckInterval": 5},
     "config": {"foo": "bar"},
     "autoscaling": {"enabled": True},
     "podDisruptionBudget": {"maxUnavailable": 2},
@@ -324,8 +324,14 @@ def test_houston_and_auth_proxy_find_each_other():
 
 @pytest.mark.parametrize(
     "sessions,expected_sessions",
-    [({}, {"cacheTTL": 10}), ({"cacheTTL": 0, "ui": {"idle": 900}}, {"cacheTTL": 0, "ui": {"idle": 900}})],
-    ids=["default-cache-ttl", "overridden"],
+    [
+        ({}, {"cacheTTL": 10, "socketCheckInterval": 30}),
+        (
+            {"cacheTTL": 0, "socketCheckInterval": 5, "ui": {"idle": 900}},
+            {"cacheTTL": 0, "socketCheckInterval": 5, "ui": {"idle": 900}},
+        ),
+    ],
+    ids=["defaults", "overridden"],
 )
 def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins(sessions, expected_sessions):
     docs = render_chart(
@@ -356,6 +362,10 @@ def test_config_shares_sessions_with_houston_and_takes_houston_cors_origins(sess
         key: houston_config["helm"][key] for key in ("baseDomain", "controlPlaneHA", "globalBaseDomain", "cookieName")
     }
     assert yaml.safe_load(proxy_data["local-production.yaml"]) == {"auth": {"sessions": {"cacheTTL": 1}}}
+
+
+SOCKET_CHECK_INTERVAL_PROBLEM = "socketCheckInterval must be a positive integer (seconds)"
+SOCKET_CHECK_INTERVAL_TOO_LONG = "socketCheckInterval must be at most 2147483 seconds, the longest interval Node's timers allow"
 
 
 def session_values(sessions=None, overrides=None):
@@ -413,6 +423,13 @@ def session_values(sessions=None, overrides=None):
             {"cacheTTL": 2.5},
             ["astronomer.authProxy.config.auth.sessions.cacheTTL must be an integer of 0 or more (seconds)"],
         ),
+        # A negative value fails the same check as 0, and a fraction the same isInteger as a string, which
+        # not-whole-seconds covers in full. The override's name is shown by override-cache-ttl and the
+        # override over the timer limit.
+        ({"socketCheckInterval": 0}, None, [f"astronomer.authProxy.sessions.{SOCKET_CHECK_INTERVAL_PROBLEM}"]),
+        ({"socketCheckInterval": "30s"}, None, [f"astronomer.authProxy.sessions.{SOCKET_CHECK_INTERVAL_PROBLEM}"]),
+        ({"socketCheckInterval": 2147484}, None, [f"astronomer.authProxy.sessions.{SOCKET_CHECK_INTERVAL_TOO_LONG}"]),
+        (None, {"socketCheckInterval": 2592000}, [f"astronomer.authProxy.config.auth.sessions.{SOCKET_CHECK_INTERVAL_TOO_LONG}"]),
     ],
     ids=[
         "idle-over-default-absolute",
@@ -421,6 +438,10 @@ def session_values(sessions=None, overrides=None):
         "idle-too-short-to-extend",
         "not-whole-seconds",
         "override-cache-ttl",
+        "socket-check-interval-zero",
+        "socket-check-interval-string",
+        "socket-check-interval-over-timer-limit",
+        "override-socket-check-interval-over-timer-limit",
     ],
 )
 def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides, problems):
@@ -439,6 +460,10 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
         ({"ui": {"idle": 1_000_000, "absolute": 1_000_000}, "cacheTTL": 0}, None),
         ({"ui": {"idle": 50000}}, {"ui": {"absolute": 86400}}),
         ({"ui": False}, {"ui": {"idle": 900, "absolute": 3600}}),
+        ({"socketCheckInterval": 1}, None),
+        ({"socketCheckInterval": 86400}, None),
+        ({"socketCheckInterval": 2147483}, None),
+        ({"socketCheckInterval": 0}, {"socketCheckInterval": 60}),
     ],
     ids=[
         "idle-equals-default-absolute",
@@ -446,12 +471,20 @@ def test_render_refuses_sessions_the_auth_proxy_would_refuse(sessions, overrides
         "large-values-and-no-cache",
         "override-raises-absolute",
         "override-replaces-a-non-map",
+        "shortest-socket-check-interval",
+        "long-socket-check-interval",
+        "longest-socket-check-interval",
+        "override-replaces-socket-check-interval",
     ],
 )
 def test_render_accepts_sessions_the_auth_proxy_accepts(sessions, overrides):
     docs = render_chart(values=session_values(sessions, overrides), show_only=[CONFIGMAP])
 
-    assert yaml.safe_load(docs[0]["data"]["production.yaml"])["auth"]["sessions"] == {"cacheTTL": 10, **sessions}
+    assert yaml.safe_load(docs[0]["data"]["production.yaml"])["auth"]["sessions"] == {
+        "cacheTTL": 10,
+        "socketCheckInterval": 30,
+        **sessions,
+    }
 
 
 @pytest.mark.parametrize(
@@ -493,7 +526,7 @@ def test_render_refuses_session_settings_that_are_not_maps(auth_proxy, problems)
 def test_sessions_are_not_checked_without_an_auth_proxy(plane_mode, enabled):
     values = {
         "global": {"plane": {"mode": plane_mode}, "authProxy": {"enabled": enabled}},
-        "astronomer": {"authProxy": {"sessions": {"ui": {"idle": 99999}, "cacheTTL": -1}}},
+        "astronomer": {"authProxy": {"sessions": {"ui": {"idle": 99999}, "cacheTTL": -1, "socketCheckInterval": 0}}},
     }
 
     assert render_chart(values=values)
