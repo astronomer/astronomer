@@ -2,6 +2,7 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 import pytest
+import yaml
 
 from tests import git_root_dir, supported_k8s_versions
 from tests.utils import get_containers_by_name, get_env_vars_dict
@@ -354,6 +355,37 @@ class TestAirflowOperator:
         env = get_env_vars_dict(manager["env"])
 
         assert env["RUNTIME_UPDATES_URL"] == "https://houston.example.com/v1/updates/astronomer-runtime"
+
+    @pytest.mark.parametrize(
+        "global_values,base_domain,expected_issuer",
+        [
+            ({}, "example.com", "https://houston.example.com"),
+            (
+                {"plane": {"mode": "data"}, "controlPlaneHA": {"enabled": True, "globalBaseDomain": "global.example.com"}},
+                "cp01.example.com",
+                "https://houston.global.example.com",
+            ),
+        ],
+        ids=["base-domain", "control-plane-ha-global-domain"],
+    )
+    def test_airflow_operator_manager_config_agent_token_settings(self, kube_version, global_values, base_domain, expected_issuer):
+        """The manager config points at Houston's agent token issuer and JWKS endpoint."""
+        docs = render_chart(
+            validate_objects=False,
+            kube_version=kube_version,
+            baseDomain=base_domain,
+            values={"global": {"airflowOperator": {"enabled": True}, **global_values}},
+            show_only=["charts/airflow-operator/templates/manager/manager-config-configmap.yaml"],
+        )
+        assert len(docs) == 1
+        assert docs[0]["kind"] == "ConfigMap"
+        config = yaml.safe_load(docs[0]["data"]["controller_manager_config.yaml"])
+
+        assert config["agentTokenIssuer"] == expected_issuer
+        assert config["agentTokenJWKS"] == f"{expected_issuer}/v2/.well-known/jwks.json"
+        # The pre-existing controller-runtime settings are untouched.
+        assert config["leaderElection"]["leaderElect"] is True
+        assert config["webhook"]["port"] == 9443
 
     @pytest.mark.parametrize(
         "runtime_versions",

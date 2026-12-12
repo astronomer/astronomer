@@ -23,4 +23,6 @@ data:
     leaderElection:
       leaderElect: true
       resourceName: 3d2716b4.apache.org
+    agentTokenIssuer: {{ include "houston.agentTokenIssuer" . | quote }}
+    agentTokenJWKS: {{ include "houston.agentTokenJwksUrl" . | quote }}
 {{- end }}
