@@ -959,6 +959,8 @@ spec:
                           type: object
                         type: array
                     type: object
+                  systemImageRegistry:
+                    type: string
                   uid:
                     default: 50000
                     format: int64
@@ -1635,6 +1637,8 @@ spec:
                           type: object
                         type: array
                     type: object
+                  systemImageRegistry:
+                    type: string
                   uid:
                     default: 50000
                     format: int64
@@ -2707,6 +2711,8 @@ spec:
                           type: object
                         type: array
                     type: object
+                  systemImageRegistry:
+                    type: string
                   uid:
                     default: 50000
                     format: int64
@@ -2856,6 +2862,8 @@ spec:
                       type: object
                     type: array
                 type: object
+              systemImageRegistry:
+                type: string
               systemNodeSelector:
                 additionalProperties:
                   type: string
@@ -3244,6 +3252,8 @@ spec:
                           type: object
                         type: array
                     type: object
+                  systemImageRegistry:
+                    type: string
                   uid:
                     default: 50000
                     format: int64
@@ -4150,6 +4160,8 @@ spec:
                             type: object
                           type: array
                       type: object
+                    systemImageRegistry:
+                      type: string
                     uid:
                       default: 50000
                       format: int64
