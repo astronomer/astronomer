@@ -532,26 +532,127 @@ def test_sessions_are_not_checked_without_an_auth_proxy(plane_mode, enabled):
     assert render_chart(values=values)
 
 
+MONITORING_SIDECARS_PEER = {
+    "podSelector": {
+        "matchLabels": {"tier": "monitoring", "release": "release-name"},
+        "matchExpressions": [{"key": "component", "operator": "In", "values": ["grafana", "prometheus", "alertmanager"]}],
+    }
+}
+AIRFLOW_SIDECARS_PEER = {
+    "namespaceSelector": {},
+    "podSelector": {
+        "matchExpressions": [{"key": "component", "operator": "In", "values": ["webserver", "api-server", "flower", "dag-server"]}],
+        "matchLabels": {"tier": "airflow"},
+    },
+}
+MCP_SERVER_PEER = {"podSelector": {"matchLabels": {"tier": "astronomer", "component": "mcp-server", "release": "release-name"}}}
+
+
+@pytest.mark.parametrize(
+    "topology_values,astronomer_values,is_unified",
+    [
+        ({"plane": {"mode": "unified"}}, {}, True),
+        ({"plane": {"mode": "control"}}, {}, False),
+        (
+            {
+                "plane": {"mode": "control"},
+                "controlPlaneHA": {
+                    "enabled": True,
+                    "globalBaseDomain": "astro.example.com",
+                    "cpId": "00000000-0000-0000-0000-000000000001",
+                },
+            },
+            {"authProxy": {"sessionSecretKeySecretName": SHARED_SESSION_KEY}},
+            False,
+        ),
+    ],
+    ids=["unified", "split", "cp-ha"],
+)
 @pytest.mark.parametrize(
     "auth_sidecar,ingress_peers",
     [
         (
-            False,
+            {"enabled": False},
             [{"podSelector": {"matchLabels": {"tier": "nginx", "component": "cp-ingress-controller", "release": "release-name"}}}],
         ),
-        (True, [{"namespaceSelector": {"matchLabels": {"network.openshift.io/policy-group": "ingress"}}}]),
+        (
+            {"enabled": True},
+            [{"namespaceSelector": {"matchLabels": {"network.openshift.io/policy-group": "ingress"}}}],
+        ),
+        (
+            {"enabled": True, "ingressAllowedNamespaces": ["astro", "ingress-namespace"]},
+            [
+                {"namespaceSelector": {"matchLabels": {"network.openshift.io/policy-group": "ingress"}}},
+                {
+                    "namespaceSelector": {
+                        "matchExpressions": [
+                            {"key": "kubernetes.io/metadata.name", "operator": "In", "values": ["astro", "ingress-namespace"]}
+                        ]
+                    }
+                },
+            ],
+        ),
     ],
-    ids=["ingress-nginx", "auth-sidecar"],
+    ids=["ingress-nginx", "auth-sidecar", "auth-sidecar-allowed-namespaces"],
 )
-def test_ingress_reaches_the_auth_proxy_and_the_auth_proxy_reaches_houston(auth_sidecar, ingress_peers):
+def test_ingress_reaches_the_auth_proxy_and_the_auth_proxy_reaches_houston(
+    topology_values, astronomer_values, is_unified, auth_sidecar, ingress_peers
+):
+    values = {"global": {**topology_values, "authProxy": {"enabled": True}, "authSidecar": auth_sidecar}}
+    if astronomer_values:
+        values["astronomer"] = astronomer_values
     docs = render_chart(
-        values={"global": {"authProxy": {"enabled": True}, "authSidecar": {"enabled": auth_sidecar}}},
+        values=values,
         show_only=[NETWORKPOLICY, HOUSTON_NETWORKPOLICY],
     )
     docs_by_name = by_kind_and_name(docs)
     proxy_policy = docs_by_name[("NetworkPolicy", f"{NAME}-policy")]["spec"]
     houston_peers = docs_by_name[("NetworkPolicy", "release-name-houston-policy")]["spec"]["ingress"][0]["from"]
 
+    expected_proxy_peers = list(ingress_peers)
+    if auth_sidecar["enabled"]:
+        expected_proxy_peers.append(MONITORING_SIDECARS_PEER)
+        if is_unified:
+            expected_proxy_peers.append(AIRFLOW_SIDECARS_PEER)
+
     assert proxy_policy["podSelector"]["matchLabels"] == AUTH_PROXY_PEER["podSelector"]["matchLabels"]
-    assert proxy_policy["ingress"] == [{"from": ingress_peers, "ports": [{"protocol": "TCP", "port": 8872}]}]
+    assert proxy_policy["ingress"] == [{"from": expected_proxy_peers, "ports": [{"protocol": "TCP", "port": 8872}]}]
     assert AUTH_PROXY_PEER in houston_peers
+    for peer in ingress_peers:
+        assert peer not in houston_peers
+
+
+@pytest.mark.parametrize("auth_proxy_enabled", [False, True], ids=["bff-off", "bff-on"])
+def test_houston_networkpolicy_renders_when_auth_proxy_on_even_if_global_network_policy_disabled(auth_proxy_enabled):
+    docs = render_chart(
+        values={"global": {"authProxy": {"enabled": auth_proxy_enabled}, "networkPolicy": {"enabled": False}}},
+        show_only=[HOUSTON_NETWORKPOLICY],
+    )
+    assert len(docs) == int(auth_proxy_enabled)
+    if auth_proxy_enabled:
+        houston_peers = docs[0]["spec"]["ingress"][0]["from"]
+        assert AUTH_PROXY_PEER in houston_peers
+        assert {
+            "podSelector": {"matchLabels": {"tier": "nginx", "component": "cp-ingress-controller", "release": "release-name"}}
+        } not in houston_peers
+
+
+@pytest.mark.parametrize("plane_mode", ["unified", "control"])
+@pytest.mark.parametrize("auth_proxy_enabled", [False, True], ids=["bff-off", "bff-on"])
+def test_mcp_server_moves_from_houston_to_auth_proxy_networkpolicy(plane_mode, auth_proxy_enabled):
+    docs = render_chart(
+        values={
+            "global": {"plane": {"mode": plane_mode}, "authProxy": {"enabled": auth_proxy_enabled}},
+            "astronomer": {"mcpServer": {"enabled": True}},
+        },
+        show_only=[NETWORKPOLICY, HOUSTON_NETWORKPOLICY],
+    )
+    docs_by_name = by_kind_and_name(docs)
+    houston_peers = docs_by_name[("NetworkPolicy", "release-name-houston-policy")]["spec"]["ingress"][0]["from"]
+
+    assert (MCP_SERVER_PEER in houston_peers) is (not auth_proxy_enabled)
+    if auth_proxy_enabled:
+        proxy_peers = docs_by_name[("NetworkPolicy", f"{NAME}-policy")]["spec"]["ingress"][0]["from"]
+        assert MCP_SERVER_PEER in proxy_peers
+    else:
+        assert ("NetworkPolicy", f"{NAME}-policy") not in docs_by_name

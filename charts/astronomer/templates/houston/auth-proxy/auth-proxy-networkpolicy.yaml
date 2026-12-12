@@ -21,6 +21,40 @@ spec:
   ingress:
   - from:
     {{- include "astronomer.ingressControllerPeers" . | nindent 4 }}
+    {{- if .Values.global.authSidecar.enabled }}
+    - podSelector:
+        matchLabels:
+          tier: monitoring
+          release: {{ .Release.Name }}
+        matchExpressions:
+        - key: component
+          operator: In
+          values:
+          - grafana
+          - prometheus
+          - alertmanager
+    {{- if eq .Values.global.plane.mode "unified" }}
+    - namespaceSelector: {}
+      podSelector:
+        matchExpressions:
+        - key: component
+          operator: In
+          values:
+          - webserver
+          - api-server
+          - flower
+          - dag-server
+        matchLabels:
+          tier: airflow
+    {{- end }}
+    {{- end }}
+    {{- if eq (include "mcpServer.enabled" .) "true" }}
+    - podSelector:
+        matchLabels:
+          tier: astronomer
+          component: {{ template "mcpServer.name" . }}
+          release: {{ .Release.Name }}
+    {{- end }}
     ports:
     - protocol: TCP
       port: {{ include "authProxy.port" . }}

@@ -1,7 +1,7 @@
 ################################
 ## Houston NetworkPolicy
 ################################
-{{- if .Values.global.networkPolicy.enabled }}
+{{- if or .Values.global.networkPolicy.enabled (eq (include "authProxy.enabled" .) "true") }}
 {{- if eq (include "astronomer.controlPlaneEnabled" .) "true" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -24,7 +24,12 @@ spec:
   - Ingress
   ingress:
   - from:
+    {{- if eq (include "authProxy.enabled" .) "true" }}
+    - podSelector:
+        matchLabels: {{- include "authProxy.selectorLabels" . | nindent 10 }}
+    {{- else }}
     {{- include "astronomer.ingressControllerPeers" . | nindent 4 }}
+    {{- end }}
     - podSelector:
         matchLabels:
           tier: astronomer
@@ -55,16 +60,12 @@ spec:
           tier: astronomer
           component: commander
           release: {{ .Release.Name }}
-    {{- if eq (include "mcpServer.enabled" .) "true" }}
+    {{- if and (eq (include "mcpServer.enabled" .) "true") (ne (include "authProxy.enabled" .) "true") }}
     - podSelector:
         matchLabels:
           tier: astronomer
           component: {{ template "mcpServer.name" . }}
           release: {{ .Release.Name }}
-    {{- end }}
-    {{- if eq (include "authProxy.enabled" .) "true" }}
-    - podSelector:
-        matchLabels: {{- include "authProxy.selectorLabels" . | nindent 10 }}
     {{- end }}
     {{- if .Values.global.customLogging.enabled }}
     - podSelector:
