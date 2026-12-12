@@ -1,0 +1,18 @@
+description: >-
+  Reproduces a Houston bug: the cleanup-deploy-revisions CronJob finishes its work and then never
+  exits. It imports global-deployment-config, which opens about ten NATS JetStream connections and
+  never closes them, and the script never calls process.exit(), so the open sockets keep node alive
+  until Kubernetes kills the pod. cleanup-deployments is the control: it ends with
+  process.exit(process.exitCode || 0) and completes. The scenario fires each CronJob as a real Job and
+  asserts it completes. Until the houston-api fix lands, the cleanup-deploy-revisions case fails.
+topology: unified
+
+# No CI job while the bug is open: the failing case would be red on every run, and on master
+# and release-X.Y scenario jobs gate release-to-internal. Set this to true (or delete the line)
+# in the same change that bumps the houston image to one that carries the fix.
+ci: false
+
+values:
+  # ap-elasticsearch is amd64-only and cannot start under Rosetta on Apple Silicon, and
+  # nothing here needs it.
+  - configs/disable-logging.yaml
